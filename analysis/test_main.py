@@ -43,3 +43,80 @@ def test_valid_finding_returns_analysis(no_llm):
     assert body["id"] == "V007"
     for field in ("impact", "explanation", "recommendation"):
         assert body[field].strip() != ""
+
+
+# ---------- POST /analyze-batch ----------
+
+
+def make_finding(vuln_type, finding_id):
+    return {
+        "id": finding_id,
+        "type": vuln_type,
+        "cwe": "CWE-0",
+        "language": "python",
+        "line": 10,
+        "severity": "High",
+        "code_snippet": "example",
+    }
+
+
+def test_batch_returns_one_result_per_finding_in_order(no_llm):
+    findings = [
+        make_finding("XSS", "V003"),
+        make_finding("SQL Injection", "V001"),
+        make_finding("Hardcoded Secrets", "V002"),
+    ]
+    response = client.post("/analyze-batch", json=findings)
+    assert response.status_code == 200
+    body = response.json()
+    assert isinstance(body, list)
+    assert [item["id"] for item in body] == ["V003", "V001", "V002"]
+
+
+def test_batch_result_matches_single_analyze(no_llm):
+    finding = make_finding("Command Injection", "V010")
+    single = client.post("/analyze", json=finding).json()
+    batch = client.post("/analyze-batch", json=[finding]).json()
+    assert batch == [single]
+
+
+def test_batch_unsupported_type_gets_error_entry(no_llm):
+    findings = [
+        make_finding("SQL Injection", "V001"),
+        make_finding("Buffer Overflow", "V002"),
+        make_finding("XSS", "V003"),
+    ]
+    body = client.post("/analyze-batch", json=findings).json()
+    assert len(body) == 3
+    assert "impact" in body[0]
+    assert body[1] == {
+        "id": "V002",
+        "error": "Unsupported vulnerability type: Buffer Overflow",
+    }
+    assert "impact" in body[2]
+
+
+def test_batch_item_without_id_gets_error_entry(no_llm):
+    findings = [make_finding("XSS", "V001"), {"type": "XSS"}]
+    body = client.post("/analyze-batch", json=findings).json()
+    assert len(body) == 2
+    assert body[0]["id"] == "V001"
+    assert "error" in body[1]
+    assert body[1]["id"] is None
+
+
+def test_batch_empty_list_returns_empty_list(no_llm):
+    response = client.post("/analyze-batch", json=[])
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_batch_body_must_be_a_list(no_llm):
+    response = client.post("/analyze-batch", json={"id": "V001", "type": "XSS"})
+    assert response.status_code == 422
+
+
+def test_analyze_still_works_as_before(no_llm):
+    response = client.post("/analyze", json={"id": "V001", "type": "XSS"})
+    assert response.status_code == 200
+    assert response.json()["id"] == "V001"
