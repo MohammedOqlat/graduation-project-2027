@@ -14,3 +14,22 @@ def analyze(finding: dict):
             detail="Finding must contain 'id' and 'type'",
         )
     return analyze_finding(finding)
+
+
+@app.post("/analyze-batch")
+def analyze_batch(findings: list[dict]):
+    # One analysis per finding, in the same order as the input list.
+    results = []
+    for finding in findings:
+        if "id" not in finding or "type" not in finding:
+            # A bad item gets an error entry in its place, so the other
+            # findings are still analyzed and the order does not change.
+            results.append(
+                {
+                    "id": finding.get("id"),
+                    "error": "Finding must contain 'id' and 'type'",
+                }
+            )
+        else:
+            results.append(analyze_finding(finding))
+    return results
