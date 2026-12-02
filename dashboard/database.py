@@ -8,7 +8,9 @@
 #   3. get_scan(...)   -> reads one scan back with all its findings.
 #   4. save_analysis(...) -> saves the explanation (impact, explanation, recommendation)
 #                            of ONE finding. It is filled by Part 2 (Analysis).
-#   5. Three helpers: calculate_score(...), count_by_severity(...), get_latest_scan_id().
+#   5. update_status(...) -> changes the status of ONE finding (Open -> Fixed / Still Vulnerable).
+#                            It is filled by Part 3 (Remediation), through the gateway.
+#   6. Three helpers: calculate_score(...), count_by_severity(...), get_latest_scan_id().
 #
 # SQLite is built into Python (the "sqlite3" module), so we install nothing.
 # The whole database is just ONE file on the disk.
@@ -186,3 +188,23 @@ def get_latest_scan_id():
     row = conn.execute("SELECT MAX(id) FROM scans").fetchone()  # biggest id = newest scan
     conn.close()
     return row[0]   # row[0] is the first (and only) column; it is None when the table is empty
+
+
+def update_status(finding_db_id, status):
+    """Change the status of ONE finding (for example from 'Open' to 'Fixed').
+
+    finding_db_id is the id of the finding in OUR database (findings.id).
+    Returns True if the finding was updated, or False if no finding has this id.
+    """
+    conn = get_connection()
+
+    # UPDATE changes the existing row. The ? marks are placeholders (safe from SQL Injection).
+    cursor = conn.execute(
+        "UPDATE findings SET status = ? WHERE id = ?",
+        (status, finding_db_id),
+    )
+
+    conn.commit()                    # write the change to the file
+    updated = cursor.rowcount > 0    # rowcount = how many rows changed: 1 = found it, 0 = no such id
+    conn.close()
+    return updated
