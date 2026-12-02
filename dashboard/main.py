@@ -8,8 +8,12 @@
 #   - Page "/scans/<id>"  shows one specific scan.
 #   - Each page shows: the security score, the count per severity,
 #     and a table of the findings.
+#   - 3 "doors" (API) so the other parts can SEND data to the dashboard:
+#       POST  /api/scans                 save a new scan and its findings
+#       POST  /api/analysis              save the explanation of one finding
+#       PATCH /api/findings/{id}/status  change the status of one finding
 #
-# For now it uses FAKE data (fake_data.py). No connection to the other parts yet.
+# It still saves one FAKE scan when the database is empty (fake_data.py).
 #
 # How to run (from inside the dashboard folder):
 #       python main.py
@@ -17,17 +21,22 @@
 # ------------------------------------------------------------
 
 import html                                   # html.escape() makes text safe to show in a web page
+import sqlite3                                # we catch its error when a finding id does not exist
+from typing import List, Optional             # type names for the lists and the optional fields
 
 import uvicorn                                # the server that runs FastAPI
-from fastapi import FastAPI                   # the FastAPI framework
+from fastapi import FastAPI, HTTPException    # the FastAPI framework, and the error we send back
 from fastapi.responses import HTMLResponse    # lets a route return an HTML page
+from pydantic import BaseModel                # describes the JSON that each door accepts
 
 from database import (                        # our own functions from database.py
     count_by_severity,
     create_tables,
     get_latest_scan_id,
     get_scan,
+    save_analysis,
     save_scan,
+    update_status,
 )
 from fake_data import FAKE_FINDINGS           # the fake findings from the team leader
 
@@ -154,6 +163,76 @@ def show_scan(scan_id: int):                  # FastAPI converts the number in t
     if scan is None:                          # no scan with this number
         return HTMLResponse("<h1>Scan not found</h1>", status_code=404)
     return build_page(scan)
+
+
+# ---------- The 3 doors (API) used by the other parts ----------
+# A door receives JSON, saves it in the database, and answers with JSON.
+
+# The statuses we accept. "Open" is the first status; Remediation sets the other two.
+ALLOWED_STATUSES = ["Open", "Fixed", "Still Vulnerable"]
+
+
+class FindingIn(BaseModel):
+    """One finding, exactly like Detection gives it. Extra keys (id, language) are ignored."""
+    type: str                                # e.g. SQL Injection
+    severity: str                            # Critical / High / Medium / Low
+    cwe: Optional[str] = None                # e.g. CWE-89
+    line: Optional[int] = None               # line number in the scanned code
+    code_snippet: Optional[str] = None       # the vulnerable line
+
+
+class ScanIn(BaseModel):
+    """The JSON body of POST /api/scans."""
+    filename: str                            # name of the scanned file
+    findings: List[FindingIn]                # the list of findings (can be empty)
+
+
+class AnalysisIn(BaseModel):
+    """The JSON body of POST /api/analysis."""
+    finding_id: int                          # the id in OUR database (not "V001")
+    impact: str = ""
+    explanation: str = ""
+    recommendation: str = ""
+
+
+class StatusIn(BaseModel):
+    """The JSON body of PATCH /api/findings/{id}/status."""
+    status: str                              # one of ALLOWED_STATUSES
+
+
+@app.post("/api/scans")                      # POST http://127.0.0.1:8002/api/scans
+def api_save_scan(body: ScanIn):
+    """Door 1: save a new scan with its findings."""
+    findings = [finding.model_dump() for finding in body.findings]   # pydantic objects -> plain dictionaries
+    scan_id = save_scan(body.filename, findings)                     # save (the score is calculated inside)
+    scan = get_scan(scan_id)                                         # read it back to get score and ids
+    return {
+        "scan_id": scan_id,
+        "score": scan["score"],
+        # The database ids of the findings, in the SAME order we received them.
+        # The gateway uses them to attach the analysis and the status to the right finding.
+        "finding_ids": [finding["id"] for finding in scan["findings"]],
+    }
+
+
+@app.post("/api/analysis")                   # POST http://127.0.0.1:8002/api/analysis
+def api_save_analysis(body: AnalysisIn):
+    """Door 2: save the explanation of ONE finding."""
+    try:
+        save_analysis(body.finding_id, body.impact, body.explanation, body.recommendation)
+    except sqlite3.IntegrityError:           # the foreign key refused it: no finding has this id
+        raise HTTPException(status_code=404, detail="Finding not found")
+    return {"saved": True}
+
+
+@app.patch("/api/findings/{finding_id}/status")   # PATCH http://127.0.0.1:8002/api/findings/5/status
+def api_update_status(finding_id: int, body: StatusIn):
+    """Door 3: change the status of ONE finding."""
+    if body.status not in ALLOWED_STATUSES:  # refuse any other text
+        raise HTTPException(status_code=422, detail="Status must be one of: " + ", ".join(ALLOWED_STATUSES))
+    if not update_status(finding_id, body.status):   # False = no finding has this id
+        raise HTTPException(status_code=404, detail="Finding not found")
+    return {"updated": True, "finding_id": finding_id, "status": body.status}
 
 
 # ---------- Run the server ----------

@@ -1,0 +1,98 @@
+# dashboard/test_api.py
+# ------------------------------------------------------------
+# PyTest tests for the 3 doors (API) in main.py, and for update_status in database.py.
+# Run them (from inside the dashboard folder) with:
+#       pytest
+# ------------------------------------------------------------
+
+import pytest                                  # the testing library
+from fastapi.testclient import TestClient      # calls our doors without starting a real server
+
+import database                                # our database.py
+from fake_data import FAKE_FINDINGS            # the fake findings
+from main import app                           # our FastAPI application
+
+client = TestClient(app)                       # the "fake browser" that sends the requests
+
+
+@pytest.fixture(autouse=True)                  # runs automatically before EVERY test
+def use_temp_database(tmp_path, monkeypatch):
+    # Point the database to a temporary file, so the tests never touch the real scanix.db.
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "test.db"))
+    database.create_tables()                   # create fresh empty tables for this test
+
+
+def post_scan():
+    # Small helper: send a scan with the fake findings and return the JSON answer.
+    return client.post("/api/scans", json={"filename": "login.py", "findings": FAKE_FINDINGS}).json()
+
+
+# ---------- update_status (database.py) ----------
+def test_update_status_changes_the_status():
+    scan_id = database.save_scan("a.py", FAKE_FINDINGS)
+    finding_id = database.get_scan(scan_id)["findings"][0]["id"]
+
+    assert database.update_status(finding_id, "Fixed") is True          # it found the finding
+    assert database.get_scan(scan_id)["findings"][0]["status"] == "Fixed"
+
+
+def test_update_status_for_a_finding_that_does_not_exist():
+    assert database.update_status(999, "Fixed") is False                # nothing changed
+
+
+# ---------- Door 1: POST /api/scans ----------
+def test_save_scan_door():
+    answer = post_scan()
+    assert answer["score"] == 55                                        # same score as the database test
+    assert len(answer["finding_ids"]) == 3                              # one id per finding
+    scan = database.get_scan(answer["scan_id"])
+    assert [f["id"] for f in scan["findings"]] == answer["finding_ids"] # same ids, same order
+
+
+def test_save_scan_door_with_no_findings():
+    answer = client.post("/api/scans", json={"filename": "safe.py", "findings": []}).json()
+    assert answer["score"] == 100
+    assert answer["finding_ids"] == []
+
+
+def test_save_scan_door_rejects_a_bad_body():
+    response = client.post("/api/scans", json={"filename": "a.py"})     # "findings" is missing
+    assert response.status_code == 422
+
+
+# ---------- Door 2: POST /api/analysis ----------
+def test_save_analysis_door():
+    finding_id = post_scan()["finding_ids"][0]
+    response = client.post("/api/analysis", json={
+        "finding_id": finding_id, "impact": "i", "explanation": "e", "recommendation": "r",
+    })
+    assert response.status_code == 200
+    conn = database.get_connection()
+    row = conn.execute("SELECT * FROM analysis WHERE finding_id = ?", (finding_id,)).fetchone()
+    conn.close()
+    assert row["impact"] == "i" and row["recommendation"] == "r"
+
+
+def test_save_analysis_door_for_a_finding_that_does_not_exist():
+    response = client.post("/api/analysis", json={"finding_id": 999, "impact": "x"})
+    assert response.status_code == 404
+
+
+# ---------- Door 3: PATCH /api/findings/{id}/status ----------
+def test_update_status_door():
+    scan = post_scan()
+    finding_id = scan["finding_ids"][1]
+    response = client.patch("/api/findings/" + str(finding_id) + "/status", json={"status": "Fixed"})
+    assert response.status_code == 200
+    assert database.get_scan(scan["scan_id"])["findings"][1]["status"] == "Fixed"
+
+
+def test_update_status_door_rejects_a_strange_status():
+    finding_id = post_scan()["finding_ids"][0]
+    response = client.patch("/api/findings/" + str(finding_id) + "/status", json={"status": "Banana"})
+    assert response.status_code == 422
+
+
+def test_update_status_door_for_a_finding_that_does_not_exist():
+    response = client.patch("/api/findings/999/status", json={"status": "Fixed"})
+    assert response.status_code == 404
