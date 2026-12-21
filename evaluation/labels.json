@@ -1,0 +1,86 @@
+{
+  "sql_vulnerable_01.py": [
+    {
+      "type": "SQL Injection",
+      "line": 21
+    }
+  ],
+  "sql_vulnerable_02.py": [
+    {
+      "type": "SQL Injection",
+      "line": 12
+    }
+  ],
+  "sql_vulnerable_03.py": [
+    {
+      "type": "SQL Injection",
+      "line": 8
+    }
+  ],
+  "sql_safe_01.py": [],
+  "sql_safe_02.py": [],
+  "sql_safe_03.py": [],
+  "xss_vulnerable_01.py": [
+    {
+      "type": "XSS",
+      "line": 14
+    }
+  ],
+  "xss_vulnerable_02.py": [
+    {
+      "type": "XSS",
+      "line": 13
+    }
+  ],
+  "xss_vulnerable_03.py": [
+    {
+      "type": "XSS",
+      "line": 11
+    }
+  ],
+  "xss_safe_01.py": [],
+  "xss_safe_02.py": [],
+  "xss_safe_03.py": [],
+  "cmd_vulnerable_01.py": [
+    {
+      "type": "Command Injection",
+      "line": 10
+    }
+  ],
+  "cmd_vulnerable_02.py": [
+    {
+      "type": "Command Injection",
+      "line": 10
+    }
+  ],
+  "cmd_vulnerable_03.py": [
+    {
+      "type": "Command Injection",
+      "line": 7
+    }
+  ],
+  "cmd_safe_01.py": [],
+  "cmd_safe_02.py": [],
+  "cmd_safe_03.py": [],
+  "secrets_vulnerable_01.py": [
+    {
+      "type": "Hardcoded Secrets",
+      "line": 3
+    }
+  ],
+  "secrets_vulnerable_02.py": [
+    {
+      "type": "Hardcoded Secrets",
+      "line": 4
+    }
+  ],
+  "secrets_vulnerable_03.py": [
+    {
+      "type": "Hardcoded Secrets",
+      "line": 6
+    }
+  ],
+  "secrets_safe_01.py": [],
+  "secrets_safe_02.py": [],
+  "secrets_safe_03.py": []
+}
