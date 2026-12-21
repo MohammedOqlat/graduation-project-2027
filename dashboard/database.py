@@ -151,9 +151,17 @@ def get_scan(scan_id):
     # We saved them in the SAME order Detection gave them, and SQLite counts the ids
     # upwards (1, 2, 3...), so ORDER BY id gives back that same order.
     # This matters: Analysis answers are matched to the findings by POSITION.
+    # LEFT JOIN adds the analysis of each finding, and KEEPS the findings that have
+    # no analysis yet (their 3 analysis values are None).
     finding_rows = conn.execute(
-        "SELECT * FROM findings WHERE scan_id = ? ORDER BY id", (scan_id,)
-    ).fetchall()                         # fetchall() gives a list of rows
+        "SELECT findings.*, "                                              # every column of the finding
+        "analysis.impact, analysis.explanation, analysis.recommendation "  # plus the 3 analysis texts
+        "FROM findings "
+        "LEFT JOIN analysis ON analysis.finding_id = findings.id "         # match the two tables by id
+        "WHERE findings.scan_id = ? "                                      # only the findings of this scan
+        "ORDER BY findings.id",                                            # same order as Detection
+        (scan_id,),
+    ).fetchall()                          # fetchall() gives a list of rows
     conn.close()
 
     scan = dict(scan_row)                                  # turn the row into a normal dictionary
