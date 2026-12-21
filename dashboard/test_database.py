@@ -100,3 +100,25 @@ def test_save_analysis_for_a_finding_that_does_not_exist():
     # Foreign keys are ON, so SQLite must refuse an analysis for a missing finding.
     with pytest.raises(Exception):
         database.save_analysis(999, "x", "x", "x")
+
+def test_get_scan_returns_the_analysis_of_each_finding():
+    scan_id = database.save_scan("a.py", FAKE_FINDINGS)             # save 3 findings
+    second_id = database.get_scan(scan_id)["findings"][1]["id"]     # take the 2nd finding
+    database.save_analysis(second_id, "i", "e", "r")                # analyze only that one
+
+    findings = database.get_scan(scan_id)["findings"]               # read the scan again
+
+    assert len(findings) == 3                                       # the JOIN did not lose any finding
+    assert findings[1]["id"] == second_id                           # "id" is still the finding id
+    assert findings[1]["impact"] == "i"                             # the impact came back
+    assert findings[1]["explanation"] == "e"                        # the explanation came back
+    assert findings[1]["recommendation"] == "r"                     # the recommendation came back
+
+
+def test_get_scan_gives_none_when_there_is_no_analysis():
+    scan = database.get_scan(database.save_scan("a.py", FAKE_FINDINGS))  # save without analysis
+
+    for finding in scan["findings"]:                                # check every finding
+        assert finding["impact"] is None                            # no impact yet
+        assert finding["explanation"] is None                       # no explanation yet
+        assert finding["recommendation"] is None                    # no recommendation yet
