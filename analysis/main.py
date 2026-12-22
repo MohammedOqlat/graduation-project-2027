@@ -1,4 +1,5 @@
 # main.py
+import uvicorn
 from fastapi import FastAPI, HTTPException
 from analyzer import analyze_finding
 
@@ -33,3 +34,8 @@ def analyze_batch(findings: list[dict]):
         else:
             results.append(analyze_finding(finding))
     return results
+
+
+# ---------- Run the server ----------
+if __name__ == "__main__":      # true only when we run "python main.py"
+    uvicorn.run(app, host="127.0.0.1", port=8000)
