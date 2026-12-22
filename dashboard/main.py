@@ -8,12 +8,13 @@
 #   - Page "/scans/<id>"  shows one specific scan.
 #   - Each page shows: the security score, the count per severity,
 #     and a table of the findings.
+#   - Under each finding: its impact, explanation and recommendation.
 #   - 3 "doors" (API) so the other parts can SEND data to the dashboard:
 #       POST  /api/scans                 save a new scan and its findings
 #       POST  /api/analysis              save the explanation of one finding
 #       PATCH /api/findings/{id}/status  change the status of one finding
 #
-# It still saves one FAKE scan when the database is empty (fake_data.py).
+# If the database is empty, the home page shows "No scans yet".
 #
 # How to run (from inside the dashboard folder):
 #       python main.py
@@ -38,14 +39,11 @@ from database import (                        # our own functions from database.
     save_scan,
     update_status,
 )
-from fake_data import FAKE_FINDINGS           # the fake findings from the team leader
 
 app = FastAPI(title="SCANIX Dashboard")       # create the application
 
 # ---------- Start-up: prepare the database ----------
 create_tables()                               # make sure the 3 tables exist
-if get_latest_scan_id() is None:              # the database is empty (first run)
-    save_scan("fake_sample.py", FAKE_FINDINGS)  # save the fake scan so the page has something to show
 
 # ---------- Look of the page (plain CSS, nothing special) ----------
 PAGE_STYLE = """
@@ -62,6 +60,8 @@ table { border-collapse: collapse; width: 100%; background: white; border-radius
 th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #e5e7eb; }
 th { background: #1f2937; color: white; }
 code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }
+.analysis td { background: #f9fafb; line-height: 1.5; border-bottom: 3px solid #d1d5db; }
+.analysis p { margin: 4px 0; }
 """
 
 # Colour for each severity (used in the cards and in the table).
@@ -90,6 +90,25 @@ def score_color(score):
     if score >= 50:
         return "#ea580c"                      # orange
     return "#b91c1c"                          # red
+
+
+def analysis_row(finding):
+    """Return the extra table row that goes under one finding, with its analysis."""
+    impact = finding["impact"]                      # None when there is no analysis yet
+    explanation = finding["explanation"]            # why the code is dangerous
+    recommendation = finding["recommendation"]      # how to fix it
+
+    if impact or explanation or recommendation:     # at least one of the 3 texts exists
+        content = (                                 # "or '-'" shows a dash for a missing text
+            f"<p><b>Impact:</b> {safe(impact or '-')}</p>"                  # safe() blocks XSS
+            f"<p><b>Explanation:</b> {safe(explanation or '-')}</p>"        # same protection
+            f"<p><b>Recommendation:</b> {safe(recommendation or '-')}</p>"  # same protection
+        )
+    else:                                           # Analysis did not send anything for this finding
+        content = "<p><i>No analysis yet.</i></p>"  # say it clearly instead of showing "None"
+
+    # colspan="7" makes one wide cell that covers all 7 columns of the table
+    return f'<tr class="analysis"><td colspan="7">{content}</td></tr>'
 
 
 def build_page(scan):
@@ -122,6 +141,7 @@ def build_page(scan):
             f'<td>{safe(finding["status"])}</td>'
             f'</tr>'
         )
+        rows_html += analysis_row(finding)         # the analysis goes right under its finding
 
     # --- if there are no findings, show a friendly row ---
     if rows_html == "":
@@ -152,8 +172,17 @@ def build_page(scan):
 @app.get("/", response_class=HTMLResponse)    # GET http://127.0.0.1:8002/
 def home():
     """Show the latest scan."""
-    scan = get_scan(get_latest_scan_id())     # find the newest scan id, then read that scan
-    return build_page(scan)                   # turn it into HTML
+    latest_id = get_latest_scan_id()          # the newest scan id, or None if there are no scans
+    if latest_id is None:                     # the database is empty
+        return (                              # a small friendly page instead of a crash
+            "<!DOCTYPE html><html><head><meta charset='utf-8'>"     # start of the page
+            "<title>SCANIX Dashboard</title>"                       # the text on the browser tab
+            f"<style>{PAGE_STYLE}</style></head><body>"             # same look as the other pages
+            "<h1>SCANIX Dashboard</h1>"                             # the title
+            "<p>No scans yet. Send some code to the gateway first.</p>"  # what to do next
+            "</body></html>"                                        # end of the page
+        )
+    return build_page(get_scan(latest_id))    # read the newest scan and turn it into HTML
 
 
 @app.get("/scans/{scan_id}", response_class=HTMLResponse)   # GET /scans/1, /scans/2 ...

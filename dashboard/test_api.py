@@ -96,3 +96,24 @@ def test_update_status_door_rejects_a_strange_status():
 def test_update_status_door_for_a_finding_that_does_not_exist():
     response = client.patch("/api/findings/999/status", json={"status": "Fixed"})
     assert response.status_code == 404
+
+
+# ---------- The web pages ----------
+def test_home_page_with_an_empty_database():
+    response = client.get("/")                                   # open the home page
+    assert response.status_code == 200                           # it must not crash
+    assert "No scans yet" in response.text                       # friendly message
+    assert database.get_latest_scan_id() is None                 # no fake scan was created
+
+
+def test_scan_page_shows_the_analysis_safely():
+    scan = post_scan()                                           # save 3 findings
+    database.save_analysis(scan["finding_ids"][0],               # analyze only the first one
+                           "Key can be stolen", "<script>x</script>", "Use env variables")
+    page = client.get("/scans/" + str(scan["scan_id"])).text     # open the scan page
+
+    assert "Key can be stolen" in page                           # impact is shown
+    assert "Use env variables" in page                           # recommendation is shown
+    assert "&lt;script&gt;" in page                              # the tags were escaped
+    assert "<script>x</script>" not in page                      # so the browser cannot run them
+    assert page.count("No analysis yet.") == 2                   # the other 2 findings
