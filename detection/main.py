@@ -1,4 +1,5 @@
 # main.py  -  Detection service (FastAPI)
+import uvicorn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
@@ -23,3 +24,8 @@ def scan(request: ScanRequest):
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error))
     return {"language": request.language, "total": len(findings), "findings": findings}
+
+
+# ---------- Run the server ----------
+if __name__ == "__main__":      # true only when we run "python main.py"
+    uvicorn.run(app, host="127.0.0.1", port=8001)
