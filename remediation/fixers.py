@@ -240,7 +240,7 @@ def require_built(pieces):
 # ============================================================
 
 def fix_hardcoded_secret(tree, lines, finding):
-    """API_KEY = "sk-live-123"   becomes   API_KEY = os.environ.get("API_KEY")"""
+    """API_KEY = "sk-live-123"   becomes   API_KEY = os.environ["API_KEY"]"""
     statement = find_statement(tree, finding["line"])           # the line Detection reported
     if not isinstance(statement, ast.Assign):                   # Detection only reports assignments
         raise CannotFix("The secret is not in a simple assignment")
@@ -254,13 +254,17 @@ def fix_hardcoded_secret(tree, lines, finding):
         raise CannotFix("Cannot find the variable name of the secret")
 
     env_name = re.sub(r"[^A-Za-z0-9]", "_", name).upper()       # api-key -> API_KEY
-    statement.value = ast.parse('os.environ.get("' + env_name + '")', mode="eval").body   # the new value
-
+    
+    
+    
+# os.environ["X"] stops the program with a KeyError if X is not set (loud, not silent)
+    statement.value = ast.parse('os.environ["' + env_name + '"]', mode="eval").body   # the new value
     return {
         "edits": [make_edit(statement, lines)],
         "imports": ["os"],                                      # the new code uses os
         "note": "Set the environment variable " + env_name + " before you run the program. "
-                "Also change the old secret, because it was already visible in the code.",
+        "If it is not set, the program stops with a KeyError on purpose, so you notice. "
+        "Also change the old secret, because it was already visible in the code.",
     }
 
 

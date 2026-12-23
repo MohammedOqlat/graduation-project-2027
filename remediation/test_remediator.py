@@ -35,7 +35,7 @@ def test_score_before_matches_dashboard_formula(real_detector):
 def test_fixed_code_is_valid_python_and_has_the_expected_changes(real_detector):
     fixed = remediator.remediate(VULNERABLE_SAMPLE)["fixed_code"]
     ast.parse(fixed)                                                 # raises an error if it is not valid
-    assert "os.environ.get('API_KEY')" in fixed                      # the secret moved out of the code
+    assert "os.environ['API_KEY']" in fixed                      # the secret moved out of the code
     assert "'SELECT * FROM users WHERE name = ?', (user,)" in fixed  # parameterized query
     assert "html.escape(str(name))" in fixed                         # escaped output
     assert "shell=True" not in fixed                                 # no more shell
@@ -59,7 +59,7 @@ def test_running_remediation_twice_changes_nothing(real_detector):
 
 
 def test_safe_code_is_not_changed(real_detector):
-    code = 'import os\nTOKEN = os.environ.get("TOKEN")\n'
+    code = 'import os\nTOKEN = os.environ["TOKEN"]\n'
     result = remediator.remediate(code)
     assert result["fixed_code"] == code
     assert result["results"] == []
