@@ -418,6 +418,19 @@ def build_arguments(pieces):
         raise CannotFix("Could not split the command into arguments")
     return arguments
 
+def add_option_guard(arguments):
+    """Put "--" before the first user value, so a value that starts with "-" is not read as an option.
+    ["ping", "-c", "1", host]   gives   ["ping", "-c", "1", "--", host]"""
+    for index, argument in enumerate(arguments):                # look at every argument
+        if index == 0 or isinstance(argument, ast.Constant):    # the program name and fixed words are not user values
+            continue                                            # go to the next argument
+        for later in arguments[index + 1:]:                     # look at the arguments after this value
+            if isinstance(later, ast.Constant) and isinstance(later.value, str) and later.value.startswith("-"):
+                raise CannotFix("A fixed option comes after the user value")   # "--" would turn that option into a normal word
+        arguments.insert(index, ast.Constant(value="--"))       # add "--" right before the first user value
+        return arguments                                        # one "--" is enough for all the values after it
+    return arguments                                            # no user value found: nothing to add
+
 
 def fix_command_injection(tree, lines, finding):
     """os.system("ping " + host)   becomes   subprocess.run(["ping", host])"""
@@ -434,7 +447,8 @@ def fix_command_injection(tree, lines, finding):
     edits_assignment = None                                     # set only in the 2-step case
     if not isinstance(first, (ast.List, ast.Tuple)):            # a text command must become a list
         expression, assignment = locate_built_string(tree, first, line)
-        arguments = build_arguments(require_built(flatten(expression)))
+        arguments = build_arguments(require_built(flatten(expression)))   # split the command into arguments
+        arguments = add_option_guard(arguments)                           # add "--" before the user value
         new_list = ast.List(elts=arguments, ctx=ast.Load())
         if assignment is None:
             call.args[0] = new_list                             # direct case
