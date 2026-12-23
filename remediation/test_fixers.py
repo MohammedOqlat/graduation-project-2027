@@ -139,19 +139,19 @@ def test_xss_two_step_changes_only_the_built_line():
 
 def test_command_os_system_becomes_subprocess_run():
     fix = run_fix('os.system("ping -c 1 " + host)', "Command Injection", 1)
-    assert new_texts(fix) == ["subprocess.run(['ping', '-c', '1', host])"]
+    assert new_texts(fix) == ["subprocess.run(['ping', '-c', '1', '--', host])"]
     assert fix["imports"] == ["subprocess"]
 
 
 def test_command_subprocess_shell_true_is_fixed():
     fix = run_fix('subprocess.run(f"nslookup {host}", shell=True)', "Command Injection", 1)
-    assert new_texts(fix) == ["subprocess.run(['nslookup', host])"]
+    assert new_texts(fix) == ["subprocess.run(['nslookup', '--', host])"]
     assert fix["imports"] == []                                   # subprocess is already imported by the user
 
 
 def test_command_keeps_other_keywords():
     fix = run_fix('subprocess.run("ls " + path, shell=True, check=True)', "Command Injection", 1)
-    assert new_texts(fix) == ["subprocess.run(['ls', path], check=True)"]
+    assert new_texts(fix) == ["subprocess.run(['ls', '--', path], check=True)"]
 
 
 def test_command_list_with_shell_true_only_removes_shell():
@@ -162,7 +162,15 @@ def test_command_list_with_shell_true_only_removes_shell():
 def test_command_two_step():
     code = 'def f():\n    cmd = "ping " + host\n    os.system(cmd)'
     fix = run_fix(code, "Command Injection", 3)
-    assert new_texts(fix) == ["    subprocess.run(cmd)", "    cmd = ['ping', host]"]
+    assert new_texts(fix) == ["    subprocess.run(cmd)", "    cmd = ['ping', '--', host]"]   # one "--" for both values
+
+def test_command_double_dash_is_added_only_once():
+    fix = run_fix('os.system("cp " + a + " " + b)', "Command Injection", 1)
+    assert new_texts(fix) == ["subprocess.run(['cp', '--', a, b])"]   # one "--" for both values
+
+def test_command_option_after_user_value_needs_manual_review():
+    with pytest.raises(CannotFix):
+        run_fix('os.system("ls " + path + " -l")', "Command Injection", 1)   # "--" would break the -l option
 
 
 def test_command_with_shell_features_needs_manual_review():
