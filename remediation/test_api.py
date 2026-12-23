@@ -17,7 +17,7 @@ def test_remediate_returns_fixed_code_and_summary(real_detector):
     body = response.json()
     assert body["summary"]["verified"] is True
     assert body["summary"]["fixed"] == 5
-    assert "os.environ.get('API_KEY')" in body["fixed_code"]
+    assert "os.environ['API_KEY']" in body["fixed_code"]
     assert body["results"][0]["id"] == "V001"                        # the same ids as Detection
 
 

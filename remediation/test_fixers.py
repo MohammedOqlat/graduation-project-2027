@@ -6,37 +6,45 @@ import pytest                   # the test framework
 
 from fixers import FIXERS, CannotFix   # the fix functions and the "cannot fix" error
 
-
 def run_fix(code, vuln_type, line):
     """Run the fix function of `vuln_type` on `code` and return its result."""
-    tree = ast.parse(code)                                        # the code as a tree
-    finding = {"type": vuln_type, "line": line}                   # the minimum a fixer needs
+    tree = ast.parse(code)                       #the code as a tree
+    finding = {"type": vuln_type, "line": line}  #the minimum a fixer needs
     return FIXERS[vuln_type](tree, code.splitlines(), finding)
-
 
 def new_texts(fix):
     """Return the new code of every edit as a list of text lines."""
     return [edit["text"] for edit in fix["edits"]]
 
-
-# ---------- Hardcoded Secrets ----------
+# ----------------- Hardcoded Secrets ------------------
 
 def test_secret_moves_to_environment_variable():
     fix = run_fix('API_KEY = "sk-live-123"', "Hardcoded Secrets", 1)
-    assert new_texts(fix) == ["API_KEY = os.environ.get('API_KEY')"]
+    assert new_texts(fix) == ["API_KEY = os.environ['API_KEY']"]   # square brackets, not .get()
     assert fix["imports"] == ["os"]                               # the new code needs "import os"
     assert "API_KEY" in fix["note"]                               # the developer is told which variable to set
+    assert "KeyError" in fix["note"]                              # the note explains that it fails loudly
+
+
+def test_secret_does_not_use_get():
+    fix = run_fix('API_KEY = "sk-live-123"', "Hardcoded Secrets", 1)
+    assert ".get" not in new_texts(fix)[0]                        # .get() would return None silently
 
 
 def test_secret_in_attribute_uses_attribute_name():
     fix = run_fix('self.db_password = "x"', "Hardcoded Secrets", 1)
-    assert new_texts(fix) == ["self.db_password = os.environ.get('DB_PASSWORD')"]
+    assert new_texts(fix) == ["self.db_password = os.environ['DB_PASSWORD']"]
 
 
 def test_secret_keeps_indentation_and_comment():
     code = 'def f():\n    password = "abc123"  # temporary'
     fix = run_fix(code, "Hardcoded Secrets", 2)
-    assert new_texts(fix) == ["    password = os.environ.get('PASSWORD')  # temporary"]
+    assert new_texts(fix) == ["    password = os.environ['PASSWORD']  # temporary"]
+
+
+
+
+
 
 
 # ---------- SQL Injection ----------
