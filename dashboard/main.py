@@ -6,6 +6,7 @@
 #   - Starts a FastAPI web server on port 8002.
 #   - Page "/"            shows the LATEST scan from the database.
 #   - Page "/scans/<id>"  shows one specific scan.
+#   - Page "/history"     lists all scans, with a link to each one.
 #   - Each page shows: the security score, the count per severity,
 #     and a table of the findings.
 #   - Under each finding: its impact, explanation and recommendation.
@@ -33,6 +34,7 @@ from pydantic import BaseModel                # describes the JSON that each doo
 from database import (                        # our own functions from database.py
     count_by_severity,
     create_tables,
+    get_all_scans,
     get_latest_scan_id,
     get_scan,
     save_analysis,
@@ -62,6 +64,7 @@ th { background: #1f2937; color: white; }
 code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }
 .analysis td { background: #f9fafb; line-height: 1.5; border-bottom: 3px solid #d1d5db; }
 .analysis p { margin: 4px 0; }
+a { color: #2563eb; }
 """
 
 # Colour for each severity (used in the cards and in the table).
@@ -153,6 +156,7 @@ def build_page(scan):
         "<title>SCANIX Dashboard</title>"
         f"<style>{PAGE_STYLE}</style></head><body>"
         "<h1>SCANIX Dashboard</h1>"
+        '<p><a href="/history">Scan history</a></p>'   # link to the list of all scans
         f"<p>File: <b>{safe(scan['filename'])}</b> &nbsp;|&nbsp; "
         f"Scanned at: {safe(scan['scanned_at'])} &nbsp;|&nbsp; Scan #{safe(scan['id'])}</p>"
         '<div class="score-box">'
@@ -168,6 +172,37 @@ def build_page(scan):
     )
 
 
+def build_history_page(scans):
+    """Take the list of scans (from get_all_scans) and return the history page as text."""
+    rows_html = ""                                    # one table row per scan
+    for scan in scans:                                # the list is already newest first
+        color = score_color(scan["score"])            # green, orange or red
+        rows_html += (
+            f'<tr>'
+            f'<td><a href="/scans/{safe(scan["id"])}">Scan #{safe(scan["id"])}</a></td>'  # opens that scan
+            f'<td>{safe(scan["filename"])}</td>'      # safe() because the user chooses the file name
+            f'<td>{safe(scan["scanned_at"])}</td>'    # date and time
+            f'<td>{safe(scan["finding_count"])}</td>'  # how many vulnerabilities
+            f'<td style="color:{color}; font-weight:bold">{safe(scan["score"])}</td>'
+            f'</tr>'
+        )
+
+    if rows_html == "":                               # the database has no scans
+        rows_html = '<tr><td colspan="5">No scans yet.</td></tr>'   # one wide cell
+
+    return (
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>"   # start of the page
+        "<title>SCANIX Scan history</title>"                  # the text on the browser tab
+        f"<style>{PAGE_STYLE}</style></head><body>"           # same look as the other pages
+        "<h1>Scan history</h1>"                               # the title
+        '<p><a href="/">Back to the latest scan</a></p>'      # link to the home page
+        "<table><tr><th>Scan</th><th>File</th><th>Scanned at</th>"  # column names
+        "<th>Findings</th><th>Score</th></tr>"
+        f"{rows_html}</table>"                                # the rows we built above
+        "</body></html>"                                      # end of the page
+    )
+
+
 # ---------- Routes (the web addresses of our server) ----------
 @app.get("/", response_class=HTMLResponse)    # GET http://127.0.0.1:8002/
 def home():
@@ -180,6 +215,7 @@ def home():
             f"<style>{PAGE_STYLE}</style></head><body>"             # same look as the other pages
             "<h1>SCANIX Dashboard</h1>"                             # the title
             "<p>No scans yet. Send some code to the gateway first.</p>"  # what to do next
+            '<p><a href="/history">Scan history</a></p>'            # link to the history page
             "</body></html>"                                        # end of the page
         )
     return build_page(get_scan(latest_id))    # read the newest scan and turn it into HTML
@@ -192,6 +228,12 @@ def show_scan(scan_id: int):                  # FastAPI converts the number in t
     if scan is None:                          # no scan with this number
         return HTMLResponse("<h1>Scan not found</h1>", status_code=404)
     return build_page(scan)
+
+
+@app.get("/history", response_class=HTMLResponse)   # GET http://127.0.0.1:8002/history
+def history():
+    """Show the list of all scans."""
+    return build_history_page(get_all_scans())     # read the list and turn it into HTML
 
 
 # ---------- The 3 doors (API) used by the other parts ----------

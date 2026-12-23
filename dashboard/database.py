@@ -11,6 +11,7 @@
 #   5. update_status(...) -> changes the status of ONE finding (Open -> Fixed / Still Vulnerable).
 #                            It is filled by Part 3 (Remediation), through the gateway.
 #   6. Three helpers: calculate_score(...), count_by_severity(...), get_latest_scan_id().
+#   7. get_all_scans() -> the list of all scans, for the Scan history page.
 #
 # SQLite is built into Python (the "sqlite3" module), so we install nothing.
 # The whole database is just ONE file on the disk.
@@ -167,6 +168,24 @@ def get_scan(scan_id):
     scan = dict(scan_row)                                  # turn the row into a normal dictionary
     scan["findings"] = [dict(row) for row in finding_rows] # add the findings list inside it
     return scan
+
+
+def get_all_scans():
+    """Return ALL scans, newest first, each with the number of its findings."""
+    conn = get_connection()
+
+    # COUNT(findings.id) counts the findings of each scan, and GROUP BY gives one row per scan.
+    # LEFT JOIN keeps the scans that have no findings (their count is 0).
+    rows = conn.execute(
+        "SELECT scans.*, COUNT(findings.id) AS finding_count "   # scan columns + the count
+        "FROM scans "
+        "LEFT JOIN findings ON findings.scan_id = scans.id "     # match findings to their scan
+        "GROUP BY scans.id "                                     # one row for every scan
+        "ORDER BY scans.id DESC"                                 # biggest id (newest) first
+    ).fetchall()
+    conn.close()
+
+    return [dict(row) for row in rows]   # turn every row into a normal dictionary
 
 
 def save_analysis(finding_db_id, impact, explanation, recommendation):
