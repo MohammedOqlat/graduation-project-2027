@@ -117,3 +117,29 @@ def test_scan_page_shows_the_analysis_safely():
     assert "&lt;script&gt;" in page                              # the tags were escaped
     assert "<script>x</script>" not in page                      # so the browser cannot run them
     assert page.count("No analysis yet.") == 2                   # the other 2 findings
+
+
+# ---------- Scan history page ----------
+def test_history_page_lists_all_scans_newest_first():
+    database.save_scan("first.py", FAKE_FINDINGS)                # scan 1, with 3 findings
+    database.save_scan("<b>second.py", [])                       # scan 2, clean, with tags in its name
+
+    scans = database.get_all_scans()                             # read the list
+    assert [scan["id"] for scan in scans] == [2, 1]              # newest first
+    assert [scan["finding_count"] for scan in scans] == [0, 3]   # the clean scan is kept, with 0
+
+    page = client.get("/history").text                           # open the history page
+    assert 'href="/scans/1"' in page                             # link to each scan
+    assert "&lt;b&gt;second.py" in page                          # the file name was escaped
+
+
+def test_history_page_with_no_scans():
+    response = client.get("/history")                            # open the page on an empty database
+    assert response.status_code == 200                           # it must not crash
+    assert "No scans yet." in response.text
+
+
+def test_home_page_links_to_history():
+    assert 'href="/history"' in client.get("/").text             # empty home page
+    post_scan()                                                  # save one scan
+    assert 'href="/history"' in client.get("/").text             # home page with a scan

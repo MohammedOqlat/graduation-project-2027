@@ -1,0 +1,5 @@
+fastapi    # the web framework
+uvicorn    # the server that runs FastAPI
+pydantic   # checks the JSON that the other parts send
+pytest     # runs our tests
+httpx      # needed by the FastAPI test client
