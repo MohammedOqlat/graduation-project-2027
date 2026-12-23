@@ -30,7 +30,7 @@ Windows:
 ```
 py -m venv .venv
 .venv\Scripts\activate
-py -m pip install -r detection/requirements.txt -r analysis/requirements.txt -r remediation/requirements.txt -r gateway/requirements.txt
+py -m pip install -r detection/requirements.txt -r analysis/requirements.txt -r remediation/requirements.txt -r gateway/requirements.txt -r dashboard/requirements.txt
 ```
 
 Linux / macOS:
@@ -38,7 +38,7 @@ Linux / macOS:
 ```
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r detection/requirements.txt -r analysis/requirements.txt -r remediation/requirements.txt -r gateway/requirements.txt
+pip install -r detection/requirements.txt -r analysis/requirements.txt -r remediation/requirements.txt -r gateway/requirements.txt -r dashboard/requirements.txt
 ```
 
 ### AI key (optional)
