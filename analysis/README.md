@@ -14,7 +14,7 @@ Output:
 {"id": 1, "impact": "...", "explanation": "...", "recommendation": "..."}
 ```
 
-Supported types: `SQL Injection`, `XSS`, `Command Injection`, `Hardcoded Secrets`.
+Supported types: `SQL Injection`, `XSS`, `Command Injection`, `Hardcoded Secrets`, `Weak Cryptography`, `Path Traversal`.
 Any other type returns `{"id": ..., "error": "Unsupported vulnerability type: ..."}`.
 
 ## Install
@@ -70,7 +70,7 @@ ANTHROPIC_API_KEY=your-key-here
 
 ## When the AI is not available
 
-The analyzer asks the AI first. If there is no key, the request times out (20 seconds), the AI returns bad output, or any other error happens, it uses the ready-made texts in `backup_texts.py` for the 4 types. The API still answers with the same JSON shape, so nothing breaks downstream. The server prints `Analysis source: LLM` or `Analysis source: backup text` for each request.
+The analyzer asks the AI first. If there is no key, the request times out (20 seconds), the AI returns bad output, or any other error happens, it uses the ready-made texts in `backup_texts.py` for the 6 types. The API still answers with the same JSON shape, so nothing breaks downstream. The server prints `Analysis source: LLM` or `Analysis source: backup text` for each request.
 
 For `Hardcoded Secrets`, the secret value in `code_snippet` is replaced with `***` before anything is sent to the AI.
 
@@ -80,6 +80,6 @@ For `Hardcoded Secrets`, the secret value in `code_snippet` is replaced with `**
 |---|---|
 | `main.py` | FastAPI endpoints |
 | `analyzer.py` | AI call, secret masking, fallback logic |
-| `backup_texts.py` | Fallback texts for the 4 types |
+| `backup_texts.py` | Fallback texts for the 6 types |
 | `test_analyzer.py`, `test_main.py` | Tests |
 | `check_evaluation.py` | Checks `evaluation/` files against `labels.json` (run from the repo root: `py analysis/check_evaluation.py`) |
