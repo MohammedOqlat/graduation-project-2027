@@ -82,5 +82,103 @@
   ],
   "secrets_safe_01.py": [],
   "secrets_safe_02.py": [],
-  "secrets_safe_03.py": []
+  "secrets_safe_03.py": [],
+  "cmd_safe_04.py": [],
+  "cmd_safe_05.py": [],
+  "cmd_vulnerable_04.py": [
+    {
+      "type": "Command Injection",
+      "line": 10
+    }
+  ],
+  "cmd_vulnerable_05.py": [
+    {
+      "type": "Command Injection",
+      "line": 6
+    }
+  ],
+  "secrets_safe_04.py": [],
+  "secrets_safe_05.py": [],
+  "secrets_vulnerable_04.py": [
+    {
+      "type": "Hardcoded Secrets",
+      "line": 7
+    }
+  ],
+  "secrets_vulnerable_05.py": [
+    {
+      "type": "Hardcoded Secrets",
+      "line": 5
+    }
+  ],
+  "sql_safe_04.py": [],
+  "sql_safe_05.py": [],
+  "sql_vulnerable_04.py": [
+    {
+      "type": "SQL Injection",
+      "line": 20
+    }
+  ],
+  "sql_vulnerable_05.py": [
+    {
+      "type": "SQL Injection",
+      "line": 12
+    }
+  ],
+  "xss_safe_04.py": [],
+  "xss_safe_05.py": [],
+  "xss_vulnerable_04.py": [
+    {
+      "type": "XSS",
+      "line": 14
+    }
+  ],
+  "xss_vulnerable_05.py": [
+    {
+      "type": "XSS",
+      "line": 9
+    }
+  ],
+  "crypto_safe_01.py": [],
+  "crypto_safe_02.py": [],
+  "crypto_safe_03.py": [],
+  "crypto_vulnerable_01.py": [
+    {
+      "type": "Weak Cryptography",
+      "line": 16
+    }
+  ],
+  "crypto_vulnerable_02.py": [
+    {
+      "type": "Weak Cryptography",
+      "line": 16
+    }
+  ],
+  "crypto_vulnerable_03.py": [
+    {
+      "type": "Weak Cryptography",
+      "line": 9
+    }
+  ],
+  "path_safe_01.py": [],
+  "path_safe_02.py": [],
+  "path_safe_03.py": [],
+  "path_vulnerable_01.py": [
+    {
+      "type": "Path Traversal",
+      "line": 10
+    }
+  ],
+  "path_vulnerable_02.py": [
+    {
+      "type": "Path Traversal",
+      "line": 9
+    }
+  ],
+  "path_vulnerable_03.py": [
+    {
+      "type": "Path Traversal",
+      "line": 8
+    }
+  ]
 }
