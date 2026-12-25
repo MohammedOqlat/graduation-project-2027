@@ -22,6 +22,16 @@ BACKUP_TEXTS = {
         "explanation": "A secret such as a password or an API key is written directly in the code instead of being stored outside it.",
         "recommendation": 'Move the secret to an environment variable and read it with os.environ.get("API_KEY"), and rotate any secret that was already exposed.',
     },
+    "Weak Cryptography": {
+        "impact": "Passwords or other protected data hashed with MD5 or SHA-1 can be cracked quickly with ready-made tools, so an attacker who steals the data can recover the original values.",
+        "explanation": "MD5 and SHA-1 are old, very fast hash algorithms that are considered broken for security use, so they should not be used to protect passwords or to check that data was not changed.",
+        "recommendation": 'For passwords, use a slow salted algorithm such as bcrypt or hashlib.scrypt, for example hashlib.scrypt(password.encode(), salt=os.urandom(16), n=2**14, r=8, p=1). For other security checks, use SHA-256 or stronger.',
+    },
+    "Path Traversal": {
+        "impact": "An attacker can read, or sometimes overwrite, files outside the intended folder, such as configuration files, source code or password files.",
+        "explanation": "A value from the user is used to build a file path without validation, so input like ../../etc/passwd can move out of the allowed folder.",
+        "recommendation": 'Build the path from a fixed base folder and check the result, for example path = os.path.realpath(os.path.join(BASE_DIR, filename)) and reject it unless path.startswith(os.path.realpath(BASE_DIR) + os.sep). Flask users can also use send_from_directory(BASE_DIR, filename).',
+    },
 }
 
 if __name__ == "__main__":

@@ -120,3 +120,14 @@ def test_analyze_still_works_as_before(no_llm):
     response = client.post("/analyze", json={"id": "V001", "type": "XSS"})
     assert response.status_code == 200
     assert response.json()["id"] == "V001"
+
+
+@pytest.mark.parametrize("vuln_type", ["Weak Cryptography", "Path Traversal"])
+def test_analyze_new_types_return_analysis(no_llm, vuln_type):
+    response = client.post("/analyze", json=make_finding(vuln_type, "V010"))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == "V010"
+    assert "error" not in body
+    for field in ("impact", "explanation", "recommendation"):
+        assert body[field].strip() != ""
