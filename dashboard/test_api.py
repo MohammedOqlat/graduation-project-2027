@@ -1,6 +1,6 @@
 # dashboard/test_api.py
 # ------------------------------------------------------------
-# PyTest tests for the 3 doors (API) in main.py, and for update_status in database.py.
+# PyTest tests for the 4 doors (API) in main.py, and for update_status in database.py.
 # Run them (from inside the dashboard folder) with:
 #       pytest
 # ------------------------------------------------------------
@@ -143,3 +143,56 @@ def test_home_page_links_to_history():
     assert 'href="/history"' in client.get("/").text             # empty home page
     post_scan()                                                  # save one scan
     assert 'href="/history"' in client.get("/").text             # home page with a scan
+
+
+# ---------- Original code and fixed code ----------
+def test_save_scan_door_stores_the_code():
+    body = {"filename": "a.py", "findings": [], "code": "print(1)"}   # send the code too
+    scan_id = client.post("/api/scans", json=body).json()["scan_id"]
+    assert database.get_scan(scan_id)["code"] == "print(1)"            # it was stored
+
+
+def test_save_scan_door_works_without_code():
+    scan = database.get_scan(post_scan()["scan_id"])                   # the old body, with no "code"
+    assert scan["code"] is None                                        # nothing stored, no error
+    assert scan["fixed_code"] is None and scan["score_after"] is None  # no fix yet
+
+
+def test_fix_door_stores_the_fixed_code():
+    scan_id = post_scan()["scan_id"]
+    body = {"fixed_code": "print(2)", "score_after": 100}
+    response = client.patch(f"/api/scans/{scan_id}/fix", json=body)
+    assert response.status_code == 200
+    scan = database.get_scan(scan_id)
+    assert scan["fixed_code"] == "print(2)" and scan["score_after"] == 100
+    assert scan["score"] == 55                                         # the old score did not change
+
+
+def test_fix_door_for_a_scan_that_does_not_exist():
+    body = {"fixed_code": "x", "score_after": 100}
+    assert client.patch("/api/scans/999/fix", json=body).status_code == 404
+
+
+def test_fix_door_rejects_a_wrong_score():
+    scan_id = post_scan()["scan_id"]
+    body = {"fixed_code": "x", "score_after": 500}                     # more than 100
+    assert client.patch(f"/api/scans/{scan_id}/fix", json=body).status_code == 422
+
+
+def test_old_database_gets_the_new_columns():
+    conn = database.get_connection()
+    conn.execute("DROP TABLE analysis")                # remove the tables made by the fixture
+    conn.execute("DROP TABLE findings")
+    conn.execute("DROP TABLE scans")
+    conn.execute("CREATE TABLE scans (id INTEGER PRIMARY KEY AUTOINCREMENT, "   # the OLD table
+                 "filename TEXT NOT NULL, scanned_at TEXT NOT NULL, score INTEGER NOT NULL)")
+    conn.execute("INSERT INTO scans (filename, scanned_at, score) VALUES ('old.py', 'x', 90)")
+    conn.commit()
+    conn.close()
+
+    database.create_tables()                           # must add the 3 columns
+    database.create_tables()                           # and be safe to run again
+
+    scan = database.get_scan(1)
+    assert scan["filename"] == "old.py"                # the old data is still there
+    assert scan["code"] is None and scan["score_after"] is None

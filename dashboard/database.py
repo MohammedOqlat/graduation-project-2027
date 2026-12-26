@@ -12,6 +12,7 @@
 #                            It is filled by Part 3 (Remediation), through the gateway.
 #   6. Three helpers: calculate_score(...), count_by_severity(...), get_latest_scan_id().
 #   7. get_all_scans() -> the list of all scans, for the Scan history page.
+#   8. save_fix(...) -> saves the fixed code and the new score of ONE scan.
 #
 # SQLite is built into Python (the "sqlite3" module), so we install nothing.
 # The whole database is just ONE file on the disk.
@@ -47,7 +48,10 @@ def create_tables():
             id         INTEGER PRIMARY KEY AUTOINCREMENT,  -- unique number, SQLite counts 1, 2, 3...
             filename   TEXT    NOT NULL,                   -- name of the scanned file
             scanned_at TEXT    NOT NULL,                   -- date and time of the scan
-            score      INTEGER NOT NULL                    -- security score from 0 to 100
+            score      INTEGER NOT NULL,                   -- security score from 0 to 100
+            code        TEXT,                              -- the original code (empty if not sent)
+            fixed_code  TEXT,                              -- the code after the fix (empty until PATCH)
+            score_after INTEGER                            -- the score after the fix (empty until PATCH)
         )
     """)
 
@@ -79,6 +83,16 @@ def create_tables():
         )
     """)
 
+    # An OLD scanix.db already has a "scans" table without the 3 new columns,
+    # and "IF NOT EXISTS" will not change it. So we add the missing ones here.
+    # PRAGMA table_info gives one row for every column; row["name"] is its name.
+    existing = [row["name"] for row in conn.execute("PRAGMA table_info(scans)")]
+    new_columns = {"code": "TEXT", "fixed_code": "TEXT", "score_after": "INTEGER"}  # name -> type
+    for name, column_type in new_columns.items():      # check the 3 columns one by one
+        if name not in existing:                       # this column is missing
+            # Column names cannot be ? placeholders. Joining is safe here: the words are OURS, not the user's.
+            conn.execute(f"ALTER TABLE scans ADD COLUMN {name} {column_type}")
+
     conn.commit()   # save the changes to the file
     conn.close()    # close the connection (always close it when done)
 
@@ -102,7 +116,7 @@ def count_by_severity(findings):
     return counts
 
 
-def save_scan(filename, findings):
+def save_scan(filename, findings, code=None):
     """Save one scan + all its findings. Returns the new scan id."""
     score = calculate_score(findings)                            # work out the score first
     scanned_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")    # current time as text
@@ -112,8 +126,8 @@ def save_scan(filename, findings):
     # Insert the scan row. The ? marks are placeholders: SQLite fills them safely
     # from the tuple. NEVER join user text into SQL yourself (that is SQL Injection!).
     cursor = conn.execute(
-        "INSERT INTO scans (filename, scanned_at, score) VALUES (?, ?, ?)",
-        (filename, scanned_at, score),
+        "INSERT INTO scans (filename, scanned_at, score, code) VALUES (?, ?, ?, ?)",
+        (filename, scanned_at, score, code),   # code is None when the caller did not send it
     )
     scan_id = cursor.lastrowid   # the id SQLite just gave to this scan
 
@@ -233,5 +247,24 @@ def update_status(finding_db_id, status):
 
     conn.commit()                    # write the change to the file
     updated = cursor.rowcount > 0    # rowcount = how many rows changed: 1 = found it, 0 = no such id
+    conn.close()
+    return updated
+
+
+def save_fix(scan_id, fixed_code, score_after):
+    """Save the fixed code and the new score of ONE scan.
+
+    Returns True if the scan was updated, or False if no scan has this id.
+    """
+    conn = get_connection()
+
+    # UPDATE changes the existing row. The ? marks keep the user's code safe from SQL Injection.
+    cursor = conn.execute(
+        "UPDATE scans SET fixed_code = ?, score_after = ? WHERE id = ?",
+        (fixed_code, score_after, scan_id),
+    )
+
+    conn.commit()                    # write the change to the file
+    updated = cursor.rowcount > 0    # 1 row changed = found it, 0 = no such scan
     conn.close()
     return updated
