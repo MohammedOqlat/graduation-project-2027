@@ -10,10 +10,11 @@
 #   - Each page shows: the security score, the count per severity,
 #     and a table of the findings.
 #   - Under each finding: its impact, explanation and recommendation.
-#   - 3 "doors" (API) so the other parts can SEND data to the dashboard:
+#   - 4 "doors" (API) so the other parts can SEND data to the dashboard:
 #       POST  /api/scans                 save a new scan and its findings
 #       POST  /api/analysis              save the explanation of one finding
 #       PATCH /api/findings/{id}/status  change the status of one finding
+#       PATCH /api/scans/{id}/fix        save the fixed code and the new score
 #
 # If the database is empty, the home page shows "No scans yet".
 #
@@ -29,7 +30,7 @@ from typing import List, Optional             # type names for the lists and the
 import uvicorn                                # the server that runs FastAPI
 from fastapi import FastAPI, HTTPException    # the FastAPI framework, and the error we send back
 from fastapi.responses import HTMLResponse    # lets a route return an HTML page
-from pydantic import BaseModel                # describes the JSON that each door accepts
+from pydantic import BaseModel, Field         # describes the JSON (Field adds limits to a number)
 
 from database import (                        # our own functions from database.py
     count_by_severity,
@@ -38,6 +39,7 @@ from database import (                        # our own functions from database.
     get_latest_scan_id,
     get_scan,
     save_analysis,
+    save_fix,
     save_scan,
     update_status,
 )
@@ -236,7 +238,7 @@ def history():
     return build_history_page(get_all_scans())     # read the list and turn it into HTML
 
 
-# ---------- The 3 doors (API) used by the other parts ----------
+# ---------- The 4 doors (API) used by the other parts ----------
 # A door receives JSON, saves it in the database, and answers with JSON.
 
 # The statuses we accept. "Open" is the first status; Remediation sets the other two.
@@ -256,6 +258,7 @@ class ScanIn(BaseModel):
     """The JSON body of POST /api/scans."""
     filename: str                            # name of the scanned file
     findings: List[FindingIn]                # the list of findings (can be empty)
+    code: Optional[str] = None               # the original code (optional)
 
 
 class AnalysisIn(BaseModel):
@@ -271,11 +274,17 @@ class StatusIn(BaseModel):
     status: str                              # one of ALLOWED_STATUSES
 
 
+class FixIn(BaseModel):
+    """The JSON body of PATCH /api/scans/{id}/fix."""
+    fixed_code: str                          # the code after Remediation fixed it
+    score_after: int = Field(ge=0, le=100)   # new score: ge = at least 0, le = at most 100
+
+
 @app.post("/api/scans")                      # POST http://127.0.0.1:8002/api/scans
 def api_save_scan(body: ScanIn):
     """Door 1: save a new scan with its findings."""
     findings = [finding.model_dump() for finding in body.findings]   # pydantic objects -> plain dictionaries
-    scan_id = save_scan(body.filename, findings)                     # save (the score is calculated inside)
+    scan_id = save_scan(body.filename, findings, body.code)          # save (the score is calculated inside)
     scan = get_scan(scan_id)                                         # read it back to get score and ids
     return {
         "scan_id": scan_id,
@@ -304,6 +313,14 @@ def api_update_status(finding_id: int, body: StatusIn):
     if not update_status(finding_id, body.status):   # False = no finding has this id
         raise HTTPException(status_code=404, detail="Finding not found")
     return {"updated": True, "finding_id": finding_id, "status": body.status}
+
+
+@app.patch("/api/scans/{scan_id}/fix")       # PATCH http://127.0.0.1:8002/api/scans/1/fix
+def api_save_fix(scan_id: int, body: FixIn):
+    """Door 4: save the fixed code and the new score of ONE scan."""
+    if not save_fix(scan_id, body.fixed_code, body.score_after):   # False = no scan has this id
+        raise HTTPException(status_code=404, detail="Scan not found")
+    return {"updated": True, "scan_id": scan_id}
 
 
 # ---------- Run the server ----------
