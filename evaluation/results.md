@@ -1,8 +1,8 @@
 # Detection evaluation results
 
-Date: 23 December 2026
+Date: 26 December 2026
 
-Dataset: 24 Python files (12 vulnerable, 12 safe), 3 of each per vulnerability type. The expected answers are in `labels.json`.
+Dataset: 52 Python files. The expected answers are in `labels.json`.
 
 Command: `python evaluation/run_detection.py`
 
@@ -10,16 +10,32 @@ A match means the same vulnerability type and the same line.
 
 | Type | Real problems | Found | Missed | False alarms | Detection rate |
 |---|---:|---:|---:|---:|---:|
-| SQL Injection | 3 | 3 | 0 | 0 | 100.0% |
-| XSS | 3 | 3 | 0 | 0 | 100.0% |
-| Command Injection | 3 | 3 | 0 | 0 | 100.0% |
-| Hardcoded Secrets | 3 | 2 | 1 | 0 | 66.7% |
-| **All** | **12** | **11** | **1** | **0** | **91.7%** |
+| Command Injection | 5 | 4 | 1 | 1 | 80.0% |
+| Hardcoded Secrets | 5 | 5 | 0 | 0 | 100.0% |
+| Path Traversal | 3 | 0 | 3 | 0 | 0.0% |
+| SQL Injection | 5 | 4 | 1 | 0 | 80.0% |
+| Weak Cryptography | 3 | 0 | 3 | 0 | 0.0% |
+| XSS | 5 | 4 | 1 | 0 | 80.0% |
+| **All** | **26** | **17** | **9** | **1** | **65.4%** |
 
-## Missed problem
+## Change in Hardcoded Secrets (same 52 files)
 
-`secrets_vulnerable_02.py`, line 4: the secret is assigned to a dictionary key (`app.config["SECRET_KEY"] = "..."`). Detection checks assignments to variable and attribute names, not to dictionary keys.
+| | Found | False alarms |
+|---|---:|---:|
+| Before | 2 of 5 | 2 |
+| After | 5 of 5 | 0 |
+
+Detection now also checks dictionary keys, dictionary values and function arguments.
+
+## Missed problems
+
+- Path Traversal and Weak Cryptography: the rules are not written yet (6 problems).
+- `cmd_vulnerable_05.py` line 6, `sql_vulnerable_05.py` line 12, `xss_vulnerable_05.py` line 9.
+
+## False alarm
+
+`cmd_safe_05.py`, line 7: reported as Command Injection.
 
 ## Limitations
 
-The dataset is small and made of short, single-file examples written for this project. These results do not show how Detection performs on large real projects.
+The dataset is small and made of short, single-file examples written for this project. The secret rules were improved after looking at the missed files, so the 100% does not show how Detection performs on new code. A passphrase that contains spaces is not reported in the new or old checks.
