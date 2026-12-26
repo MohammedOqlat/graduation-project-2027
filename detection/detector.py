@@ -34,6 +34,13 @@ SECRET_WORDS = [
     "private_key", "private-key", "privatekey",
 ]
 
+# A name with one of these endings is ABOUT a secret, it is not the secret
+# itself, like token_url or token_type
+NOT_SECRET_ENDINGS = ("url", "uri", "endpoint", "_type", "_field", "_header")
+
+# Words that can come before a token, like "Bearer sk-123"
+AUTH_SCHEMES = ["bearer", "basic", "token"]
+
 # Values that are clearly not real secrets
 FAKE_VALUES = ["", "changeme", "your_api_key", "your-api-key", "xxx", "xxxx", "none", "null"]
 
@@ -135,8 +142,12 @@ def get_target_name(target):
 
 
 def looks_like_secret_name(name):
-    """True if the variable name contains a word like password or token."""
+    """True if the name contains a word like password or token."""
     name = name.lower()
+    if name.endswith(NOT_SECRET_ENDINGS):
+        return False
+    if name == "authorization":        # the HTTP header that carries a token
+        return True
     for word in SECRET_WORDS:
         if word in name:
             return True
@@ -148,12 +159,32 @@ def is_real_string(node):
     return isinstance(node, ast.Constant) and isinstance(node.value, str)
 
 
+def get_key_name(target):
+    """Return the text key on the left side of '='.
+    app.config["SECRET_KEY"] = ...   gives "SECRET_KEY"
+    anything else                    gives "" """
+    if isinstance(target, ast.Subscript) and is_real_string(target.slice):
+        return target.slice.value
+    return ""
+
+
+def is_real_secret(value):
+    """True if the fixed text looks like a real secret."""
+    words = value.strip().split()
+    if words and words[0].lower() in AUTH_SCHEMES:
+        words = words[1:]              # "Bearer sk-123"  ->  "sk-123"
+    if len(words) != 1:                # empty, or a sentence like "Password is required"
+        return False
+    return words[0].lower() not in FAKE_VALUES
+
+
 # =====================================================================
 # PART 3: The Detector class - walks over the tree and checks the rules
 # =====================================================================
 # ast.NodeVisitor walks over the tree for us. Whenever it meets an
-# Assign node it calls visit_Assign, a Call node calls visit_Call, and
-# a Return node calls visit_Return. We only write what to do there.
+# Assign node it calls visit_Assign, a Dict node calls visit_Dict, a Call
+# node calls visit_Call, and a Return node calls visit_Return.
+# We only write what to do there.
 
 class Detector(ast.NodeVisitor):
 
@@ -182,18 +213,32 @@ class Detector(ast.NodeVisitor):
         for target in node.targets:
             name = get_target_name(target)
             if name != "":
-                self.check_hardcoded_secret(node, name)
+                self.check_hardcoded_secret(name, node.value, node)
                 self.remember_built_strings(name, node.value)
+            key = get_key_name(target)      # app.config["SECRET_KEY"] = "..."
+            if key != "":
+                self.check_hardcoded_secret(key, node.value, node)
         self.generic_visit(node)   # continue into the children
 
-    def check_hardcoded_secret(self, node, name):
-        """Rule 4: a secret written directly in the code."""
-        value = node.value
+    # ------------------------------------------------------------
+    # Dictionaries like:  {"password": "..."}
+    # ------------------------------------------------------------
+    def visit_Dict(self, node):
+        for key, value in zip(node.keys, node.values):
+            if key is not None and is_real_string(key):
+                self.check_hardcoded_secret(key.value, value, value)
+        self.generic_visit(node)
+
+    def check_hardcoded_secret(self, name, value, node):
+        """Rule 4: a secret written directly in the code.
+        name  = variable, key or argument name
+        value = what is given to that name
+        node  = the place whose line number we report"""
         if not looks_like_secret_name(name):
             return
         if not is_real_string(value):
             return
-        if value.value.strip().lower() in FAKE_VALUES:
+        if not is_real_secret(value.value):
             return
         self.add_problem("Hardcoded Secrets", node)
 
@@ -219,6 +264,11 @@ class Detector(ast.NodeVisitor):
     def visit_Call(self, node):
         function_name = get_name(node.func)
         last_part = function_name.split(".")[-1]
+
+        # named arguments like:  connect(password="...")
+        for keyword in node.keywords:
+            if keyword.arg is not None:     # None means **something
+                self.check_hardcoded_secret(keyword.arg, keyword.value, keyword.value)
 
         if len(node.args) > 0:
             first_argument = node.args[0]

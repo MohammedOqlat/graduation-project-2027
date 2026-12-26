@@ -242,8 +242,10 @@ def require_built(pieces):
 def fix_hardcoded_secret(tree, lines, finding):
     """API_KEY = "sk-live-123"   becomes   API_KEY = os.environ["API_KEY"]"""
     statement = find_statement(tree, finding["line"])           # the line Detection reported
-    if not isinstance(statement, ast.Assign):                   # Detection only reports assignments
+    if not isinstance(statement, ast.Assign):                   # only assignments can be fixed
         raise CannotFix("The secret is not in a simple assignment")
+    if not is_text(statement.value):                            # e.g. conn = connect(password="...")
+        raise CannotFix("The secret is inside a call or a dictionary")  # never replace the whole call
 
     target = statement.targets[0]                               # the left side of the "="
     if isinstance(target, ast.Name):                            # password = "..."

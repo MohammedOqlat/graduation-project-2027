@@ -40,6 +40,35 @@ def test_hardcoded_secret():
 def test_env_secret_is_safe():
     assert types('password = os.environ.get("PW")') == []
 
+def test_secret_in_dictionary_key_assignment():
+    assert types('app.config["SECRET_KEY"] = "dev-key-123"') == ["Hardcoded Secrets"]
+
+def test_secret_in_function_argument():
+    assert types('connect(user="app", password="Zk3mN8")') == ["Hardcoded Secrets"]
+
+def test_secret_in_dictionary_reports_the_value_line():
+    found = detect('CONFIG = {\n    "user": "app",\n    "password": "Rt7pQ2",\n}')
+    assert [(f["type"], f["line"]) for f in found] == [("Hardcoded Secrets", 3)]
+
+def test_bearer_token_in_header():
+    assert types('h = {"Authorization": "Bearer sk-abc123"}') == ["Hardcoded Secrets"]
+
+def test_bearer_without_token_is_safe():
+    assert types('h = {"Authorization": "Bearer " + token}') == []
+    assert types('h = {"Authorization": "Bearer "}') == []
+
+def test_secret_from_environment_is_safe():
+    assert types('app.config["SECRET_KEY"] = os.environ["KEY"]') == []
+    assert types('connect(password=os.getenv("PW"))') == []
+
+def test_names_about_a_secret_are_safe():
+    assert types('token_url = "https://auth.example.com/token"') == []
+    assert types('OAuth2PasswordBearer(tokenUrl="/auth/login")') == []
+    assert types('r = {"token_type": "bearer"}') == []
+
+def test_error_message_is_not_a_secret():
+    assert types('errors = {"password": "Password is required"}') == []
+
 def test_output_has_all_fields_for_analysis():
     f = detect('API_KEY = "abc123"')[0]
     assert set(f) == {"id", "type", "cwe", "language", "line", "severity", "code_snippet"}
