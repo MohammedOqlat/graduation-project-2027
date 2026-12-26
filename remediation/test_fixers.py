@@ -36,6 +36,12 @@ def test_secret_in_attribute_uses_attribute_name():
     assert new_texts(fix) == ["self.db_password = os.environ['DB_PASSWORD']"]
 
 
+def test_secret_inside_a_call_or_dictionary_is_not_replaced():
+    for code in ['conn = connect(password="Zk3mN8")\n', 'h = {"password": "Zk3mN8"}\n']:
+        with pytest.raises(CannotFix):
+            run_fix(code, "Hardcoded Secrets", 1)
+
+
 def test_secret_keeps_indentation_and_comment():
     code = 'def f():\n    password = "abc123"  # temporary'
     fix = run_fix(code, "Hardcoded Secrets", 2)
