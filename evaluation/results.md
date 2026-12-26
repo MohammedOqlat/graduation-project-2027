@@ -38,4 +38,4 @@ Detection now also checks dictionary keys, dictionary values and function argume
 
 ## Limitations
 
-The dataset is small and made of short, single-file examples written for this project. The secret rules were improved after looking at the missed files, so the 100% does not show how Detection performs on new code. A passphrase that contains spaces is not reported in the new or old checks.
+The dataset is small and made of short, single-file examples written for this project. The secret rules were improved after looking at the missed files, so the 100% does not show how Detection performs on new code. A secret value that contains spaces (a passphrase) is not reported.
