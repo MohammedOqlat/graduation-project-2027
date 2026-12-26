@@ -9,6 +9,7 @@
 #   - Page "/history"     lists all scans, with a link to each one.
 #   - Each page shows: the security score, the count per severity,
 #     and a table of the findings.
+#   - The original code and the fixed code side by side, with a "Copy fixed code" button.
 #   - Under each finding: its impact, explanation and recommendation.
 #   - 4 "doors" (API) so the other parts can SEND data to the dashboard:
 #       POST  /api/scans                 save a new scan and its findings
@@ -67,6 +68,26 @@ code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }
 .analysis td { background: #f9fafb; line-height: 1.5; border-bottom: 3px solid #d1d5db; }
 .analysis p { margin: 4px 0; }
 a { color: #2563eb; }
+.score-change { font-size: 24px; font-weight: bold; margin-top: 8px; }
+.code-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; }
+.code-box { background: white; border-radius: 12px; padding: 16px; min-width: 0;
+            box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.code-box h3 { margin-top: 0; }
+.code-box pre { background: #f3f4f6; padding: 12px; border-radius: 8px; overflow: auto; max-height: 480px; }
+button { background: #2563eb; color: white; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; }
+"""
+
+# The script of the "Copy fixed code" button. It runs in the browser.
+# textContent gives back the real code (< stays <), not the escaped HTML.
+COPY_SCRIPT = """
+<script>
+function copyFixedCode(button) {
+    var code = document.getElementById("fixed-code").textContent;   // the text of the right box
+    navigator.clipboard.writeText(code)                             // put it in the clipboard
+        .then(function () { button.textContent = "Copied"; })       // it worked
+        .catch(function () { button.textContent = "Copy failed, select the code by hand"; });
+}
+</script>
 """
 
 # Colour for each severity (used in the cards and in the table).
@@ -114,6 +135,45 @@ def analysis_row(finding):
 
     # colspan="7" makes one wide cell that covers all 7 columns of the table
     return f'<tr class="analysis"><td colspan="7">{content}</td></tr>'
+
+
+def code_section(scan):
+    """Return the two boxes: "Original code" on the left, "Fixed code" on the right."""
+    if scan["code"] is None:                        # an old scan, or the code was not sent
+        return "<h2>Code</h2><p>The code of this scan was not saved. Scan the file again to see it here.</p>"
+
+    # The "\n" after <pre> matters: the browser removes the FIRST new line inside <pre>,
+    # so without ours, code that starts with an empty line would lose it.
+    original = f"<pre>\n{safe(scan['code'])}</pre>"  # safe() blocks XSS
+
+    if scan["fixed_code"] is None:                  # Remediation did not send a fix yet
+        fixed = "<p>No fixed code for this scan yet.</p>"
+    else:
+        fixed = (
+            f'<pre id="fixed-code">\n{safe(scan["fixed_code"])}</pre>'     # safe() here too
+            '<button type="button" onclick="copyFixedCode(this)">Copy fixed code</button>'
+        )
+
+    return (
+        "<h2>Code</h2>"
+        '<div class="code-grid">'                   # the two boxes sit next to each other
+        f'<div class="code-box"><h3>Original code</h3>{original}</div>'
+        f'<div class="code-box"><h3>Fixed code</h3>{fixed}</div>'
+        "</div>"
+    )
+
+
+def score_change(scan):
+    """Return the line "Score: 5 -> 100", or nothing when there is no new score."""
+    if scan["score_after"] is None:                 # no fix yet (0 is a real score, None is not)
+        return ""
+    before = scan["score"]                          # score of the original code
+    after = scan["score_after"]                     # score of the fixed code
+    return (
+        '<div class="score-change">Score: '
+        f'<span style="color:{score_color(before)}">{safe(before)}</span> -&gt; '  # -&gt; shows as ->
+        f'<span style="color:{score_color(after)}">{safe(after)}</span></div>'
+    )
 
 
 def build_page(scan):
@@ -164,12 +224,15 @@ def build_page(scan):
         '<div class="score-box">'
         "<div>Security Score</div>"
         f'<div class="score-number" style="color:{score_color(scan["score"])}">{safe(scan["score"])}</div>'
-        "<div>out of 100</div></div>"
+        "<div>out of 100</div>"
+        f"{score_change(scan)}</div>"              # "Score: 5 -> 100" under the big number
         f'<div class="cards">{cards_html}</div>'
         "<h2>Findings</h2>"
         "<table><tr><th>ID</th><th>Type</th><th>CWE</th><th>Line</th>"
         "<th>Severity</th><th>Code</th><th>Status</th></tr>"
         f"{rows_html}</table>"
+        f"{code_section(scan)}"                    # original code and fixed code
+        f"{COPY_SCRIPT}"                           # makes the copy button work
         "</body></html>"
     )
 

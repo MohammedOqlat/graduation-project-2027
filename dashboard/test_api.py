@@ -196,3 +196,36 @@ def test_old_database_gets_the_new_columns():
     scan = database.get_scan(1)
     assert scan["filename"] == "old.py"                # the old data is still there
     assert scan["code"] is None and scan["score_after"] is None
+
+
+# ---------- The scan page: original code and fixed code ----------
+def open_scan_page(code=None, fixed_code=None):
+    # Small helper: save a scan (and maybe its fix), then return the HTML of its page.
+    scan_id = database.save_scan("a.py", FAKE_FINDINGS, code)
+    if fixed_code is not None:
+        database.save_fix(scan_id, fixed_code, 100)
+    return client.get(f"/scans/{scan_id}").text
+
+
+def test_scan_page_shows_both_codes_and_the_scores():
+    page = open_scan_page("old_code()", "new_code()")
+    assert "Original code" in page and "old_code()" in page
+    assert "Fixed code" in page and "new_code()" in page
+    assert ">55</span> -&gt; " in page and ">100</span>" in page    # Score: 55 -> 100
+    assert "Copy fixed code</button>" in page
+
+
+def test_scan_page_escapes_both_codes():
+    page = open_scan_page("<script>a</script>", "<script>b</script>")
+    assert "&lt;script&gt;a" in page and "&lt;script&gt;b" in page  # shown as text
+    assert "<script>a" not in page and "<script>b" not in page      # never run
+
+
+def test_scan_page_before_the_fix():
+    page = open_scan_page("old_code()")
+    assert "No fixed code for this scan yet." in page
+    assert "Copy fixed code</button>" not in page                   # nothing to copy
+
+
+def test_scan_page_of_a_scan_without_code():
+    assert "was not saved" in open_scan_page()
