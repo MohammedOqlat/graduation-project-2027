@@ -7,7 +7,9 @@ import pytest
 import analyzer
 from backup_texts import BACKUP_TEXTS
 
-SUPPORTED_TYPES = ["SQL Injection", "XSS", "Command Injection", "Hardcoded Secrets"]
+OLD_TYPES = ["SQL Injection", "XSS", "Command Injection", "Hardcoded Secrets"]
+NEW_TYPES = ["Weak Cryptography", "Path Traversal"]
+SUPPORTED_TYPES = OLD_TYPES + NEW_TYPES
 
 
 def make_finding(vuln_type, finding_id="V001"):
@@ -64,8 +66,35 @@ def test_llm_text_used_when_llm_works(monkeypatch):
     }
 
 
-def test_backup_texts_cover_all_four_types():
+def test_backup_texts_cover_all_six_types():
     assert set(BACKUP_TEXTS) == set(SUPPORTED_TYPES)
+
+
+@pytest.mark.parametrize("vuln_type", NEW_TYPES)
+def test_new_type_backup_text_has_content(vuln_type):
+    for field in ("impact", "explanation", "recommendation"):
+        assert len(BACKUP_TEXTS[vuln_type][field]) > 40
+
+
+def test_weak_cryptography_text_mentions_md5_and_a_safe_option():
+    text = " ".join(BACKUP_TEXTS["Weak Cryptography"].values())
+    assert "MD5" in text
+    assert "bcrypt" in text or "scrypt" in text
+
+
+def test_path_traversal_text_mentions_path_check():
+    text = " ".join(BACKUP_TEXTS["Path Traversal"].values())
+    assert "../" in text
+    assert "realpath" in text or "send_from_directory" in text
+
+
+@pytest.mark.parametrize("vuln_type", NEW_TYPES)
+def test_new_type_is_not_masked_before_sending_to_llm(vuln_type):
+    finding = make_finding(vuln_type)
+    finding["code_snippet"] = 'open("uploads/" + name)'
+    message = analyzer.build_message(finding)
+    assert 'open("uploads/" + name)' in message
+    assert "***" not in message
 
 
 SECRET = "sk-live-9f2a41c7e0b8"
