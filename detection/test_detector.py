@@ -69,6 +69,24 @@ def test_names_about_a_secret_are_safe():
 def test_error_message_is_not_a_secret():
     assert types('errors = {"password": "Password is required"}') == []
 
+def test_weak_hash_md5_and_sha1():
+    assert types('h = hashlib.md5(p).hexdigest()') == ["Weak Cryptography"]
+    assert types('h = hashlib.sha1(p).hexdigest()') == ["Weak Cryptography"]
+
+def test_weak_hash_other_ways_to_call_it():
+    assert types('from hashlib import md5\nh = md5(p)') == ["Weak Cryptography"]
+    assert types('h = hashlib.new("SHA1", p)') == ["Weak Cryptography"]
+
+def test_weak_hash_severity_and_cwe():
+    f = detect('hashlib.md5(p)')[0]
+    assert (f["cwe"], f["severity"]) == ("CWE-327", "Medium")
+
+def test_strong_hash_is_safe():
+    assert types('hashlib.sha256(p)\nhashlib.pbkdf2_hmac("sha256", p, s, 200000)') == []
+
+def test_md5_not_for_security_is_safe():
+    assert types('hashlib.md5(p, usedforsecurity=False)') == []
+
 def test_output_has_all_fields_for_analysis():
     f = detect('API_KEY = "abc123"')[0]
     assert set(f) == {"id", "type", "cwe", "language", "line", "severity", "code_snippet"}

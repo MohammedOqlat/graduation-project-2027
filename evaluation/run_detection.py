@@ -1,7 +1,10 @@
 # run_detection.py
-# Compares what Detection finds in every evaluation file with the answers in labels.json.
+# Compares what Detection finds in every file with the answers in a labels file.
 # A match = same type AND same line.
-# Run from the repo root:  python evaluation/run_detection.py
+# Run from the repo root:
+#   python evaluation/run_detection.py                      (the evaluation folder)
+#   python evaluation/run_detection.py FOLDER LABELS_FILE   (any other folder)
+# The file names in the labels file are relative to FOLDER, for example "chatgpt/p1.py".
 
 import json
 import os
@@ -14,7 +17,14 @@ from detector import detect                                    # the same functi
 
 
 def main():
-    with open(os.path.join(HERE, "labels.json"), encoding="utf-8") as file:
+    if len(sys.argv) == 1:                                     # no arguments: the normal test files
+        folder, labels_path = HERE, os.path.join(HERE, "labels.json")
+    elif len(sys.argv) == 3:                                   # a folder and a labels file
+        folder, labels_path = sys.argv[1], sys.argv[2]
+    else:
+        sys.exit("Usage: python evaluation/run_detection.py [FOLDER LABELS_FILE]")
+
+    with open(labels_path, encoding="utf-8") as file:
         labels = json.load(file)                               # file name -> list of real problems
 
     missed = []          # real problems that Detection did not report
@@ -22,7 +32,7 @@ def main():
     per_type = {}        # type -> counters
 
     for name in sorted(labels):
-        with open(os.path.join(HERE, name), encoding="utf-8") as file:
+        with open(os.path.join(folder, name), encoding="utf-8") as file:
             code = file.read()
 
         expected = {(item["type"], item["line"]) for item in labels[name]}
