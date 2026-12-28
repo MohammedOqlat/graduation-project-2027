@@ -2,4 +2,5 @@ fastapi    # the web framework
 uvicorn    # the server that runs FastAPI
 pydantic   # checks the JSON that the other parts send
 pytest     # runs our tests
-httpx      # needed by the FastAPI test client
+httpx      # calls the Gateway, and is needed by the FastAPI test client
+python-multipart   # reads the scan form and the uploaded file
