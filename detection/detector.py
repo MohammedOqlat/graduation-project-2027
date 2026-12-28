@@ -9,7 +9,7 @@
 # Idea: we do NOT search the code like plain text. We ask Python's "ast"
 # module to read the code and give us a tree of its real structure
 # (assignments, function calls, f-strings...). Then we walk over the tree
-# and check 4 simple rules. This gives fewer false alarms than text search.
+# and check 5 simple rules. This gives fewer false alarms than text search.
 
 import ast
 import re
@@ -25,6 +25,7 @@ RULES = {
     "XSS":               {"cwe": "CWE-79",  "severity": "High"},
     "Command Injection": {"cwe": "CWE-78",  "severity": "Critical"},
     "Hardcoded Secrets": {"cwe": "CWE-798", "severity": "Critical"},
+    "Weak Cryptography": {"cwe": "CWE-327", "severity": "Medium"},
 }
 
 # If a variable name contains one of these words, it may hold a secret
@@ -49,6 +50,9 @@ SAFE_FUNCTIONS = ["escape", "quote", "quote_plus", "bleach", "clean"]
 
 # Functions that run a database query
 SQL_FUNCTIONS = ["execute", "executemany", "executescript"]
+
+# Hash functions in hashlib that are too weak for security
+WEAK_HASHES = ["md5", "sha1"]
 
 # Functions that send HTML to the browser
 HTML_FUNCTIONS = ["render_template_string", "HTMLResponse", "make_response", "Markup"]
@@ -193,6 +197,7 @@ class Detector(ast.NodeVisitor):
         self.problems = []          # everything we find (before numbering)
         self.sql_variables = set()  # variables that hold a built SQL text
         self.html_variables = set() # variables that hold a built HTML text
+        self.weak_imports = set()   # names from: from hashlib import md5
 
     def add_problem(self, vuln_type, node):
         line_number = node.lineno
@@ -259,11 +264,22 @@ class Detector(ast.NodeVisitor):
             self.html_variables.add(name)
 
     # ------------------------------------------------------------
+    # Lines like:  from hashlib import md5
+    # ------------------------------------------------------------
+    def visit_ImportFrom(self, node):
+        if node.module == "hashlib":
+            for alias in node.names:
+                if alias.name in WEAK_HASHES:
+                    self.weak_imports.add(alias.asname or alias.name)
+
+    # ------------------------------------------------------------
     # Function calls like:  something(...)
     # ------------------------------------------------------------
     def visit_Call(self, node):
         function_name = get_name(node.func)
         last_part = function_name.split(".")[-1]
+
+        self.check_weak_cryptography(node, function_name)
 
         # named arguments like:  connect(password="...")
         for keyword in node.keywords:
@@ -277,6 +293,25 @@ class Detector(ast.NodeVisitor):
             self.check_xss_in_call(node, last_part, first_argument)
 
         self.generic_visit(node)
+
+    def check_weak_cryptography(self, node, function_name):
+        """Rule 5: MD5 or SHA-1 used for hashing."""
+        # usedforsecurity=False: the developer says it is not for security
+        for keyword in node.keywords:
+            if keyword.arg == "usedforsecurity":
+                if isinstance(keyword.value, ast.Constant) and keyword.value.value is False:
+                    return
+
+        # hashlib.md5(...)  or  md5(...) after "from hashlib import md5"
+        if function_name in ["hashlib." + name for name in WEAK_HASHES]:
+            self.add_problem("Weak Cryptography", node)
+        elif function_name in self.weak_imports:
+            self.add_problem("Weak Cryptography", node)
+
+        # hashlib.new("md5", ...)
+        elif function_name == "hashlib.new" and node.args:
+            if is_real_string(node.args[0]) and node.args[0].value.lower() in WEAK_HASHES:
+                self.add_problem("Weak Cryptography", node)
 
     def check_command_injection(self, node, function_name, first_argument):
         """Rule 3: user data used inside a system command."""
