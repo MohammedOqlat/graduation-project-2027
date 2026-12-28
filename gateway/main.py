@@ -11,6 +11,8 @@
 #       4. Dashboard    (port 8002)  saves each explanation
 #       5. Remediation  (port 8003)  fixes the code and re-scans it
 #       6. Dashboard    (port 8002)  saves each status (Fixed / Still Vulnerable)
+#       7. Dashboard    (port 8002)  saves the fixed code and the new score
+#   - Refuses code that is bigger than 100 KB.
 #   - Returns one answer that contains everything.
 #
 # How to run (from inside the gateway folder):
@@ -32,6 +34,9 @@ DETECTION_URL = os.environ.get("DETECTION_URL", "http://127.0.0.1:8001")
 ANALYSIS_URL = os.environ.get("ANALYSIS_URL", "http://127.0.0.1:8000")
 DASHBOARD_URL = os.environ.get("DASHBOARD_URL", "http://127.0.0.1:8002")
 REMEDIATION_URL = os.environ.get("REMEDIATION_URL", "http://127.0.0.1:8003")
+
+
+MAX_CODE_BYTES = 100 * 1024                 # the biggest code we accept: 100 KB
 
 
 class ScanRequest(BaseModel):
@@ -78,11 +83,11 @@ def remediate(code, language, findings):
     return response.json()
 
 
-def save_scan(filename, findings):
+def save_scan(filename, findings, code):
     """Step 2: save the scan on the Dashboard. Returns {"scan_id", "score", "finding_ids"}."""
     response = httpx.post(
         DASHBOARD_URL + "/api/scans",
-        json={"filename": filename, "findings": findings},
+        json={"filename": filename, "findings": findings, "code": code},
         timeout=15,
     )
     response.raise_for_status()
@@ -112,6 +117,23 @@ def save_status(finding_db_id, status):
     ).raise_for_status()
 
 
+def save_fix(scan_id, fixed_code, score_after):
+    """Step 7: save the fixed code and the new score on the Dashboard."""
+    httpx.patch(
+        DASHBOARD_URL + "/api/scans/" + str(scan_id) + "/fix",
+        json={"fixed_code": fixed_code, "score_after": score_after},
+        timeout=15,
+    ).raise_for_status()
+
+
+def error_detail(response):
+    """Return the error message that another part sent, as plain text."""
+    try:
+        return str(response.json()["detail"])   # FastAPI puts the message in "detail"
+    except (ValueError, KeyError, TypeError):   # the answer is not the JSON we expect
+        return response.text
+
+
 # ============================================================
 # PART 2: The door that runs the whole flow
 # ============================================================
@@ -119,7 +141,14 @@ def save_status(finding_db_id, status):
 @app.post("/scan")                          # POST http://127.0.0.1:8004/scan
 def scan(request: ScanRequest):
     if not request.code.strip():            # empty code: nothing to scan
-        raise HTTPException(status_code=422, detail="Code is empty")
+        raise HTTPException(status_code=422, detail="Code is empty. Paste Python code or upload a .py file.")
+
+    size = len(request.code.encode("utf-8"))    # size in bytes, not in letters
+    if size > MAX_CODE_BYTES:                   # 413 = "content too large"
+        raise HTTPException(
+            status_code=413,
+            detail=f"The code is too large ({size / 1024:.1f} KB). The limit is 100 KB.",
+        )
 
     warnings = []                           # problems that did not stop the scan (shown to the user)
 
@@ -127,9 +156,11 @@ def scan(request: ScanRequest):
     try:
         findings = detect(request.code, request.language)
     except httpx.HTTPStatusError as error:  # Detection answered with an error (for example invalid code)
-        raise HTTPException(status_code=422, detail="Detection error: " + error.response.text)
-    except httpx.HTTPError as error:        # Detection is not running
-        raise HTTPException(status_code=502, detail="Cannot reach Detection (port 8001): " + str(error))
+        if error.response.status_code == 422:   # the code itself is the problem
+            raise HTTPException(status_code=422, detail="Cannot scan this code. " + error_detail(error.response))
+        raise HTTPException(status_code=502, detail="Detection failed. Check the Detection window (port 8001).")
+    except httpx.HTTPError:                 # Detection is not running
+        raise HTTPException(status_code=502, detail="Cannot reach Detection (port 8001). Check that it is running.")
 
     if not findings:                        # no problems: nothing more to do
         return {"scan_id": None, "findings": [], "remediation": None, "warnings": ["No vulnerabilities found."]}
@@ -138,7 +169,7 @@ def scan(request: ScanRequest):
     scan_id = None                          # stays None if the Dashboard is not available
     db_ids = []                             # the database id of each finding (same order as findings)
     try:
-        saved = save_scan(request.filename, findings)
+        saved = save_scan(request.filename, findings, request.code)
         scan_id = saved["scan_id"]
         db_ids = saved["finding_ids"]
     except httpx.HTTPError as error:
@@ -169,6 +200,13 @@ def scan(request: ScanRequest):
                 save_status(db_id, result["status"])
             except httpx.HTTPError as error:
                 warnings.append("Dashboard did not save a status: " + str(error))
+
+    # ----- Step 7: save the fixed code and the new score -----
+    if scan_id and remediation:
+        try:
+            save_fix(scan_id, remediation["fixed_code"], remediation["summary"]["score_after"])
+        except httpx.HTTPError as error:
+            warnings.append("Dashboard did not save the fixed code: " + str(error))
 
     # ----- The final answer -----
     return {
