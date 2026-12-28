@@ -6,6 +6,7 @@
 # ------------------------------------------------------------
 
 import pytest                                  # the testing library
+import httpx
 from fastapi.testclient import TestClient      # calls our doors without starting a real server
 
 import database                                # our database.py
@@ -229,3 +230,60 @@ def test_scan_page_before_the_fix():
 
 def test_scan_page_of_a_scan_without_code():
     assert "was not saved" in open_scan_page()
+
+
+# ---------- The main screen: the "Scan code" form ----------
+def fake_gateway(monkeypatch, status=200, answer=None, sent=None):
+    # Replace httpx.post, so the tests do not need a running Gateway.
+    def fake_post(url, json, timeout):
+        if sent is not None:
+            sent.update(json)                        # remember what the Dashboard sent
+        return httpx.Response(status, json=answer)
+    monkeypatch.setattr(httpx, "post", fake_post)    # pytest puts the real one back afterwards
+
+
+def submit(data, files=None):
+    return client.post("/scan", data=data, files=files, follow_redirects=False)
+
+
+def test_home_page_has_the_scan_form():
+    page = client.get("/").text
+    assert 'action="/scan"' in page and 'name="code"' in page and 'type="file"' in page
+
+
+def test_scan_form_redirects_to_the_result(monkeypatch):
+    sent = {}
+    fake_gateway(monkeypatch, answer={"scan_id": 7, "findings": [{}], "warnings": []}, sent=sent)
+    response = submit({"code": "a = 1\r\nb = 2", "filename": ""})
+    assert response.status_code == 303 and response.headers["location"] == "/scans/7"
+    assert sent == {"code": "a = 1\nb = 2", "filename": "pasted_code.py"}
+
+
+def test_scan_form_uses_the_uploaded_file(monkeypatch):
+    sent = {}
+    fake_gateway(monkeypatch, answer={"scan_id": 1, "findings": [{}], "warnings": []}, sent=sent)
+    submit({"code": "ignored"}, files={"code_file": ("shop.py", b"x = 1")})
+    assert sent == {"code": "x = 1", "filename": "shop.py"}
+
+
+def test_scan_form_rejects_a_file_that_is_not_python():
+    assert "Please choose a .py file." in submit({}, files={"code_file": ("a.txt", b"x")}).text
+
+
+def test_scan_form_with_clean_code(monkeypatch):
+    fake_gateway(monkeypatch, answer={"scan_id": None, "findings": [], "warnings": []})
+    assert "No vulnerabilities found" in submit({"code": "x = 1"}).text
+
+
+def test_scan_form_shows_the_gateway_error_safely(monkeypatch):
+    fake_gateway(monkeypatch, status=422, answer={"detail": "Code is empty"})
+    page = submit({"code": "</textarea><script>x</script>"}).text
+    assert "Code is empty" in page
+    assert "<script>x" not in page                   # the code stays text inside the box
+
+
+def test_scan_form_when_the_gateway_is_off(monkeypatch):
+    def fail(url, json, timeout):
+        raise httpx.ConnectError("off")
+    monkeypatch.setattr(httpx, "post", fail)
+    assert "Cannot reach the Gateway" in submit({"code": "x = 1"}).text

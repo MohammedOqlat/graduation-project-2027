@@ -4,7 +4,9 @@
 #
 # What this file does:
 #   - Starts a FastAPI web server on port 8002.
-#   - Page "/"            shows the LATEST scan from the database.
+#   - Page "/"            the MAIN SCREEN: paste code or upload a .py file and scan it.
+#   - POST "/scan"        sends the form to the Gateway (port 8004), then opens the result.
+#   - Page "/latest"      shows the LATEST scan from the database.
 #   - Page "/scans/<id>"  shows one specific scan.
 #   - Page "/history"     lists all scans, with a link to each one.
 #   - Each page shows: the security score, the count per severity,
@@ -17,7 +19,7 @@
 #       PATCH /api/findings/{id}/status  change the status of one finding
 #       PATCH /api/scans/{id}/fix        save the fixed code and the new score
 #
-# If the database is empty, the home page shows "No scans yet".
+# If the database is empty, the pages "/" and "/latest" show "No scans yet".
 #
 # How to run (from inside the dashboard folder):
 #       python main.py
@@ -25,12 +27,15 @@
 # ------------------------------------------------------------
 
 import html                                   # html.escape() makes text safe to show in a web page
+import json                                   # reads the JSON text inside a Detection error
+import os                                     # to read the Gateway address from an environment variable
 import sqlite3                                # we catch its error when a finding id does not exist
 from typing import List, Optional             # type names for the lists and the optional fields
 
+import httpx                                  # to send the code to the Gateway
 import uvicorn                                # the server that runs FastAPI
-from fastapi import FastAPI, HTTPException    # the FastAPI framework, and the error we send back
-from fastapi.responses import HTMLResponse    # lets a route return an HTML page
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile   # File/Form/UploadFile read the form
+from fastapi.responses import HTMLResponse, RedirectResponse         # return a page, or jump to a page
 from pydantic import BaseModel, Field         # describes the JSON (Field adds limits to a number)
 
 from database import (                        # our own functions from database.py
@@ -49,6 +54,9 @@ app = FastAPI(title="SCANIX Dashboard")       # create the application
 
 # ---------- Start-up: prepare the database ----------
 create_tables()                               # make sure the 3 tables exist
+
+# The address of the Gateway (can be changed with an environment variable)
+GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://127.0.0.1:8004")
 
 # ---------- Look of the page (plain CSS, nothing special) ----------
 PAGE_STYLE = """
@@ -75,6 +83,16 @@ a { color: #2563eb; }
 .code-box h3 { margin-top: 0; }
 .code-box pre { background: #f3f4f6; padding: 12px; border-radius: 8px; overflow: auto; max-height: 480px; }
 button { background: #2563eb; color: white; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; }
+.scan-form { background: white; border-radius: 12px; padding: 20px; max-width: 900px;
+             box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.scan-form label { display: block; font-weight: bold; margin: 14px 0 6px; }
+.scan-form label:first-child { margin-top: 0; }
+.scan-form textarea { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 14px; padding: 10px; }
+.scan-form input[type=text] { width: 100%; max-width: 320px; box-sizing: border-box; padding: 8px; }
+.scan-form button { display: block; margin-top: 18px; font-size: 16px; }
+.message { max-width: 900px; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+.message.error { background: #fee2e2; color: #991b1b; }
+.message.good { background: #dcfce7; color: #166534; }
 """
 
 # The script of the "Copy fixed code" button. It runs in the browser.
@@ -218,7 +236,7 @@ def build_page(scan):
         "<title>SCANIX Dashboard</title>"
         f"<style>{PAGE_STYLE}</style></head><body>"
         "<h1>SCANIX Dashboard</h1>"
-        '<p><a href="/history">Scan history</a></p>'   # link to the list of all scans
+        '<p><a href="/">Scan new code</a> &nbsp;|&nbsp; <a href="/history">Scan history</a></p>'
         f"<p>File: <b>{safe(scan['filename'])}</b> &nbsp;|&nbsp; "
         f"Scanned at: {safe(scan['scanned_at'])} &nbsp;|&nbsp; Scan #{safe(scan['id'])}</p>"
         '<div class="score-box">'
@@ -260,7 +278,7 @@ def build_history_page(scans):
         "<title>SCANIX Scan history</title>"                  # the text on the browser tab
         f"<style>{PAGE_STYLE}</style></head><body>"           # same look as the other pages
         "<h1>Scan history</h1>"                               # the title
-        '<p><a href="/">Back to the latest scan</a></p>'      # link to the home page
+        '<p><a href="/">Scan new code</a> &nbsp;|&nbsp; <a href="/latest">Latest scan</a></p>'
         "<table><tr><th>Scan</th><th>File</th><th>Scanned at</th>"  # column names
         "<th>Findings</th><th>Score</th></tr>"
         f"{rows_html}</table>"                                # the rows we built above
@@ -268,9 +286,107 @@ def build_history_page(scans):
     )
 
 
+def build_home_page(message="", kind="error", code="", filename=""):
+    """Return the main screen. message is shown above the form; code and filename stay in the boxes."""
+    message_html = ""
+    if message:                                               # nothing to show on a normal visit
+        message_html = f'<div class="message {kind}" role="alert">{safe(message)}</div>'
+
+    if get_latest_scan_id() is None:                          # the database is empty
+        latest_html = "<p>No scans yet. Paste some code above and press Scan code.</p>"
+    else:
+        latest_html = '<p><a href="/latest">See the latest scan</a></p>'
+
+    return (
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+        "<title>SCANIX - Scan code</title>"
+        f"<style>{PAGE_STYLE}</style></head><body>"
+        "<h1>SCANIX Dashboard</h1>"
+        '<p><a href="/history">Scan history</a></p>'
+        "<h2>Scan code</h2>"
+        f"{message_html}"
+        # enctype="multipart/form-data" is needed, or the browser does not send the file
+        '<form class="scan-form" method="post" action="/scan" enctype="multipart/form-data">'
+        '<label for="code">Paste your Python code</label>'
+        # The "\n" after the tag keeps an empty first line of the code; safe() blocks XSS
+        f'<textarea id="code" name="code" rows="14" spellcheck="false">\n{safe(code)}</textarea>'
+        '<label for="code_file">Or upload a .py file (it is used instead of the text box)</label>'
+        '<input type="file" id="code_file" name="code_file" accept=".py">'
+        '<label for="filename">File name (optional)</label>'
+        f'<input type="text" id="filename" name="filename" value="{safe(filename)}" placeholder="app.py">'
+        '<button type="submit">Scan code</button>'
+        "</form>"
+        f"{latest_html}"
+        "</body></html>"
+    )
+
+
+def gateway_error(response):
+    """Take the error answer of the Gateway and return a message a person can read."""
+    try:
+        detail = response.json()["detail"]                    # FastAPI puts the message in "detail"
+        if detail.startswith("Detection error: "):            # the rest is Detection's own JSON answer
+            inner = json.loads(detail[len("Detection error: "):])
+            detail = "Detection error: " + str(inner["detail"])
+        return str(detail)
+    except (ValueError, KeyError, TypeError, AttributeError):  # the answer was not in the shape we expect
+        return f"The Gateway returned an error (status {response.status_code})."
+
+
 # ---------- Routes (the web addresses of our server) ----------
 @app.get("/", response_class=HTMLResponse)    # GET http://127.0.0.1:8002/
 def home():
+    """The main screen with the "Scan code" form."""
+    return build_home_page()
+
+
+# A normal "def" (not "async def") on purpose: while we wait here for the Gateway,
+# the Gateway calls OUR doors (/api/...) to save the scan, so the server must stay free.
+@app.post("/scan", response_class=HTMLResponse)
+def scan_code(
+    code: str = Form(""),                          # the text box
+    filename: str = Form(""),                      # the file name box
+    code_file: Optional[UploadFile] = File(None),  # the uploaded file (if any)
+):
+    """Send the code to the Gateway, then show the result."""
+    code = code.replace("\r\n", "\n")               # browsers send Windows line endings from a text box
+    filename = filename.strip()
+
+    if code_file is not None and code_file.filename:      # a file was chosen: it wins over the text box
+        if not code_file.filename.lower().endswith(".py"):
+            return build_home_page("Please choose a .py file.", code=code, filename=filename)
+        try:
+            code = code_file.file.read().decode("utf-8-sig")   # bytes -> text (also removes the BOM)
+        except UnicodeDecodeError:
+            return build_home_page("This file is not UTF-8 text, so it cannot be read.", filename=filename)
+        filename = filename or code_file.filename              # keep the typed name, or use the file's name
+
+    filename = filename or "pasted_code.py"                    # nothing typed and no file
+
+    try:
+        response = httpx.post(                                 # sent from the SERVER, not from the browser
+            GATEWAY_URL + "/scan",
+            json={"code": code, "filename": filename},
+            timeout=180,                                       # analysis and fixing can take a while
+        )
+    except httpx.HTTPError:                                    # not running, or too slow
+        return build_home_page("Cannot reach the Gateway (port 8004). Check that it is running.",
+                               code=code, filename=filename)
+
+    if response.status_code != 200:                            # empty code, syntax error, ...
+        return build_home_page(gateway_error(response), code=code, filename=filename)
+
+    result = response.json()
+    if result["scan_id"] is not None:                          # saved: open its page
+        return RedirectResponse(f"/scans/{int(result['scan_id'])}", status_code=303)   # 303 = now GET it
+    if not result["findings"]:                                 # clean code is not saved by the Gateway
+        return build_home_page("No vulnerabilities found", "good", code=code, filename=filename)
+    # Problems were found, but the scan was not saved: tell the user why
+    return build_home_page(" ".join(result["warnings"]), code=code, filename=filename)
+
+
+@app.get("/latest", response_class=HTMLResponse)
+def latest():
     """Show the latest scan."""
     latest_id = get_latest_scan_id()          # the newest scan id, or None if there are no scans
     if latest_id is None:                     # the database is empty
@@ -279,7 +395,7 @@ def home():
             "<title>SCANIX Dashboard</title>"                       # the text on the browser tab
             f"<style>{PAGE_STYLE}</style></head><body>"             # same look as the other pages
             "<h1>SCANIX Dashboard</h1>"                             # the title
-            "<p>No scans yet. Send some code to the gateway first.</p>"  # what to do next
+            '<p>No scans yet. <a href="/">Scan some code</a></p>'       # what to do next
             '<p><a href="/history">Scan history</a></p>'            # link to the history page
             "</body></html>"                                        # end of the page
         )
