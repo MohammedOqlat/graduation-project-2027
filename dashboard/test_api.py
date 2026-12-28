@@ -287,3 +287,42 @@ def test_scan_form_when_the_gateway_is_off(monkeypatch):
         raise httpx.ConnectError("off")
     monkeypatch.setattr(httpx, "post", fail)
     assert "Cannot reach the Gateway" in submit({"code": "x = 1"}).text
+
+
+# ---------- Polish: menu, badges, 404 page, empty states ----------
+def test_every_page_has_the_menu():
+    scan_id = database.save_scan("a.py", FAKE_FINDINGS)
+    for address in ["/", "/latest", "/history", f"/scans/{scan_id}", "/nothing"]:
+        page = client.get(address).text
+        for link in ['href="/"', 'href="/latest"', 'href="/history"']:
+            assert link in page, address
+
+
+def test_scan_page_has_colored_badges():
+    scan_id = database.save_scan("a.py", FAKE_FINDINGS)
+    ids = [finding["id"] for finding in database.get_scan(scan_id)["findings"]]
+    database.update_status(ids[0], "Fixed")
+    database.update_status(ids[1], "Still Vulnerable")       # the third one stays "Open"
+    page = client.get(f"/scans/{scan_id}").text
+    assert 'badge status-fixed">Fixed<' in page
+    assert 'badge status-still">Still Vulnerable<' in page
+    assert 'badge status-open">Open<' in page
+    assert 'badge sev-critical">Critical<' in page
+
+
+def test_friendly_404_pages():
+    for address in ["/scans/999", "/scans/abc", "/nothing"]:
+        response = client.get(address)
+        assert response.status_code == 404
+        assert "not found" in response.text and "<nav" in response.text
+
+
+def test_api_errors_are_still_json():
+    body = {"fixed_code": "x", "score_after": 1}
+    response = client.patch("/api/scans/999/fix", json=body)
+    assert response.json() == {"detail": "Scan not found"}
+
+
+def test_empty_pages_link_to_the_scan_form():
+    for address in ["/latest", "/history"]:
+        assert 'class="button-link" href="/"' in client.get(address).text
