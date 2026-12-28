@@ -9,6 +9,7 @@
 #   - Page "/latest"      shows the LATEST scan from the database.
 #   - Page "/scans/<id>"  shows one specific scan.
 #   - Page "/history"     lists all scans, with a link to each one.
+#   - Every page has the top menu (Scan / Latest / History). Unknown addresses get a friendly 404 page.
 #   - Each page shows: the security score, the count per severity,
 #     and a table of the findings.
 #   - The original code and the fixed code side by side, with a "Copy fixed code" button.
@@ -35,7 +36,9 @@ from typing import List, Optional             # type names for the lists and the
 import httpx                                  # to send the code to the Gateway
 import uvicorn                                # the server that runs FastAPI
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile   # File/Form/UploadFile read the form
+from fastapi.exception_handlers import http_exception_handler        # FastAPI's normal JSON error answer
 from fastapi.responses import HTMLResponse, RedirectResponse         # return a page, or jump to a page
+from starlette.exceptions import HTTPException as StarletteHTTPException   # also covers unknown addresses
 from pydantic import BaseModel, Field         # describes the JSON (Field adds limits to a number)
 
 from database import (                        # our own functions from database.py
@@ -93,6 +96,24 @@ button { background: #2563eb; color: white; border: 0; border-radius: 8px; paddi
 .message { max-width: 900px; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
 .message.error { background: #fee2e2; color: #991b1b; }
 .message.good { background: #dcfce7; color: #166534; }
+.menu { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.menu a { padding: 8px 18px; border-radius: 8px; background: white; text-decoration: none;
+          box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.menu a.active { background: #2563eb; color: white; }
+.badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 13px;
+         font-weight: bold; white-space: nowrap; }
+.sev-critical { background: #fee2e2; color: #991b1b; }
+.sev-high { background: #ffedd5; color: #9a3412; }
+.sev-medium { background: #fef9c3; color: #854d0e; }
+.sev-low { background: #dbeafe; color: #1e40af; }
+.status-fixed { background: #dcfce7; color: #166534; }
+.status-still { background: #fee2e2; color: #991b1b; }
+.status-open { background: #e5e7eb; color: #374151; }
+.empty { background: white; border-radius: 12px; padding: 32px; text-align: center; max-width: 900px;
+         box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.button-link { display: inline-block; background: #2563eb; color: white; border-radius: 8px;
+               padding: 10px 16px; text-decoration: none; }
+.table-wrap { overflow-x: auto; }
 """
 
 # The script of the "Copy fixed code" button. It runs in the browser.
@@ -136,6 +157,44 @@ def score_color(score):
     return "#b91c1c"                          # red
 
 
+# The CSS class (colour) of each badge
+SEVERITY_CLASSES = {"Critical": "sev-critical", "High": "sev-high", "Medium": "sev-medium", "Low": "sev-low"}
+STATUS_CLASSES = {"Fixed": "status-fixed", "Still Vulnerable": "status-still", "Open": "status-open"}
+
+
+def badge(text, classes):
+    """Return a small coloured label. An unknown text gets the grey colour."""
+    return f'<span class="badge {classes.get(text, "status-open")}">{safe(text)}</span>'
+
+
+def page_html(tab_title, body, active=""):
+    """Return a full page: the same head, title and top menu around the body of each page."""
+    links = ""
+    for address, name in [("/", "Scan"), ("/latest", "Latest"), ("/history", "History")]:
+        # the link of the page we are on is highlighted
+        mark = ' class="active" aria-current="page"' if name == active else ""
+        links += f'<a href="{address}"{mark}>{name}</a>'
+
+    return (
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>{safe(tab_title)}</title>"
+        f"<style>{PAGE_STYLE}</style></head><body>"
+        "<h1>SCANIX Dashboard</h1>"
+        f'<nav class="menu">{links}</nav>'
+        f"{body}"
+        "</body></html>"
+    )
+
+
+def empty_box(title, text):
+    """Return the box we show when there is nothing to list, with a button to the scan form."""
+    return (
+        f'<div class="empty"><h2>{safe(title)}</h2><p>{safe(text)}</p>'
+        '<a class="button-link" href="/">Scan code</a></div>'
+    )
+
+
 def analysis_row(finding):
     """Return the extra table row that goes under one finding, with its analysis."""
     impact = finding["impact"]                      # None when there is no analysis yet
@@ -158,7 +217,7 @@ def analysis_row(finding):
 def code_section(scan):
     """Return the two boxes: "Original code" on the left, "Fixed code" on the right."""
     if scan["code"] is None:                        # an old scan, or the code was not sent
-        return "<h2>Code</h2><p>The code of this scan was not saved. Scan the file again to see it here.</p>"
+        return "<h2>Code</h2><p>The code of this scan was not saved.</p>"
 
     # The "\n" after <pre> matters: the browser removes the FIRST new line inside <pre>,
     # so without ours, code that starts with an empty line would lose it.
@@ -194,7 +253,7 @@ def score_change(scan):
     )
 
 
-def build_page(scan):
+def build_page(scan, active=""):
     """Take one scan dictionary (from get_scan) and return the full HTML page as text."""
     counts = count_by_severity(scan["findings"])   # e.g. {"Critical": 1, "High": 2, ...}
 
@@ -212,31 +271,25 @@ def build_page(scan):
     # --- the table rows (one per finding) ---
     rows_html = ""
     for finding in scan["findings"]:
-        color = SEVERITY_COLORS.get(finding["severity"], "#111827")
         rows_html += (
             f'<tr>'
             f'<td>{safe(finding["id"])}</td>'
             f'<td>{safe(finding["type"])}</td>'
             f'<td>{safe(finding["cwe"])}</td>'
             f'<td>{safe(finding["line"])}</td>'
-            f'<td style="color:{color}; font-weight:bold">{safe(finding["severity"])}</td>'
+            f'<td>{badge(finding["severity"], SEVERITY_CLASSES)}</td>'
             f'<td><code>{safe(finding["code_snippet"])}</code></td>'
-            f'<td>{safe(finding["status"])}</td>'
+            f'<td>{badge(finding["status"], STATUS_CLASSES)}</td>'
             f'</tr>'
         )
         rows_html += analysis_row(finding)         # the analysis goes right under its finding
 
     # --- if there are no findings, show a friendly row ---
     if rows_html == "":
-        rows_html = '<tr><td colspan="7">No vulnerabilities found.</td></tr>'
+        rows_html = '<tr><td colspan="7">No vulnerabilities found. This code passed our checks.</td></tr>'
 
     # --- put everything together in one page ---
-    return (
-        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-        "<title>SCANIX Dashboard</title>"
-        f"<style>{PAGE_STYLE}</style></head><body>"
-        "<h1>SCANIX Dashboard</h1>"
-        '<p><a href="/">Scan new code</a> &nbsp;|&nbsp; <a href="/history">Scan history</a></p>'
+    body = (
         f"<p>File: <b>{safe(scan['filename'])}</b> &nbsp;|&nbsp; "
         f"Scanned at: {safe(scan['scanned_at'])} &nbsp;|&nbsp; Scan #{safe(scan['id'])}</p>"
         '<div class="score-box">'
@@ -246,13 +299,13 @@ def build_page(scan):
         f"{score_change(scan)}</div>"              # "Score: 5 -> 100" under the big number
         f'<div class="cards">{cards_html}</div>'
         "<h2>Findings</h2>"
-        "<table><tr><th>ID</th><th>Type</th><th>CWE</th><th>Line</th>"
+        '<div class="table-wrap"><table><tr><th>ID</th><th>Type</th><th>CWE</th><th>Line</th>'
         "<th>Severity</th><th>Code</th><th>Status</th></tr>"
-        f"{rows_html}</table>"
+        f"{rows_html}</table></div>"
         f"{code_section(scan)}"                    # original code and fixed code
         f"{COPY_SCRIPT}"                           # makes the copy button work
-        "</body></html>"
     )
+    return page_html("SCANIX - Scan result", body, active)
 
 
 def build_history_page(scans):
@@ -271,19 +324,15 @@ def build_history_page(scans):
         )
 
     if rows_html == "":                               # the database has no scans
-        rows_html = '<tr><td colspan="5">No scans yet.</td></tr>'   # one wide cell
-
-    return (
-        "<!DOCTYPE html><html><head><meta charset='utf-8'>"   # start of the page
-        "<title>SCANIX Scan history</title>"                  # the text on the browser tab
-        f"<style>{PAGE_STYLE}</style></head><body>"           # same look as the other pages
-        "<h1>Scan history</h1>"                               # the title
-        '<p><a href="/">Scan new code</a> &nbsp;|&nbsp; <a href="/latest">Latest scan</a></p>'
-        "<table><tr><th>Scan</th><th>File</th><th>Scanned at</th>"  # column names
-        "<th>Findings</th><th>Score</th></tr>"
-        f"{rows_html}</table>"                                # the rows we built above
-        "</body></html>"                                      # end of the page
-    )
+        body = "<h2>Scan history</h2>" + empty_box("No scans yet.", "Your scans will be listed here.")
+    else:
+        body = (
+            "<h2>Scan history</h2>"
+            '<div class="table-wrap"><table><tr><th>Scan</th><th>File</th><th>Scanned at</th>'  # column names
+            "<th>Findings</th><th>Score</th></tr>"
+            f"{rows_html}</table></div>"              # the rows we built above
+        )
+    return page_html("SCANIX - Scan history", body, "History")
 
 
 def build_home_page(message="", kind="error", code="", filename=""):
@@ -297,12 +346,7 @@ def build_home_page(message="", kind="error", code="", filename=""):
     else:
         latest_html = '<p><a href="/latest">See the latest scan</a></p>'
 
-    return (
-        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-        "<title>SCANIX - Scan code</title>"
-        f"<style>{PAGE_STYLE}</style></head><body>"
-        "<h1>SCANIX Dashboard</h1>"
-        '<p><a href="/history">Scan history</a></p>'
+    body = (
         "<h2>Scan code</h2>"
         f"{message_html}"
         # enctype="multipart/form-data" is needed, or the browser does not send the file
@@ -317,8 +361,8 @@ def build_home_page(message="", kind="error", code="", filename=""):
         '<button type="submit">Scan code</button>'
         "</form>"
         f"{latest_html}"
-        "</body></html>"
     )
+    return page_html("SCANIX - Scan code", body, "Scan")
 
 
 def gateway_error(response):
@@ -390,25 +434,29 @@ def latest():
     """Show the latest scan."""
     latest_id = get_latest_scan_id()          # the newest scan id, or None if there are no scans
     if latest_id is None:                     # the database is empty
-        return (                              # a small friendly page instead of a crash
-            "<!DOCTYPE html><html><head><meta charset='utf-8'>"     # start of the page
-            "<title>SCANIX Dashboard</title>"                       # the text on the browser tab
-            f"<style>{PAGE_STYLE}</style></head><body>"             # same look as the other pages
-            "<h1>SCANIX Dashboard</h1>"                             # the title
-            '<p>No scans yet. <a href="/">Scan some code</a></p>'       # what to do next
-            '<p><a href="/history">Scan history</a></p>'            # link to the history page
-            "</body></html>"                                        # end of the page
-        )
-    return build_page(get_scan(latest_id))    # read the newest scan and turn it into HTML
+        body = empty_box("No scans yet", "Scan some code and the result will appear here.")
+        return page_html("SCANIX - Latest scan", body, "Latest")
+    return build_page(get_scan(latest_id), "Latest")   # read the newest scan and turn it into HTML
 
 
-@app.get("/scans/{scan_id}", response_class=HTMLResponse)   # GET /scans/1, /scans/2 ...
-def show_scan(scan_id: int):                  # FastAPI converts the number in the address to int
+# ":int" means only numbers match this address, so /scans/abc is an unknown address (404)
+@app.get("/scans/{scan_id:int}", response_class=HTMLResponse)   # GET /scans/1, /scans/2 ...
+def show_scan(scan_id: int):
     """Show one specific scan."""
     scan = get_scan(scan_id)
     if scan is None:                          # no scan with this number
-        return HTMLResponse("<h1>Scan not found</h1>", status_code=404)
+        raise HTTPException(status_code=404, detail="Scan not found")   # handled below
     return build_page(scan)
+
+
+@app.exception_handler(StarletteHTTPException)     # runs for every HTTP error
+async def friendly_errors(request, error):
+    """Show a friendly page for 404. The API doors and other errors keep the normal JSON answer."""
+    if error.status_code != 404 or request.url.path.startswith("/api/"):
+        return await http_exception_handler(request, error)
+    title = "Scan not found" if error.detail == "Scan not found" else "Page not found"
+    body = empty_box(title, "We could not find what you asked for. Check the address or start a new scan.")
+    return HTMLResponse(page_html("SCANIX - " + title, body), status_code=404)
 
 
 @app.get("/history", response_class=HTMLResponse)   # GET http://127.0.0.1:8002/history
