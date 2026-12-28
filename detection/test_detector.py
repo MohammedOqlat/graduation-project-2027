@@ -87,6 +87,33 @@ def test_strong_hash_is_safe():
 def test_md5_not_for_security_is_safe():
     assert types('hashlib.md5(p, usedforsecurity=False)') == []
 
+ROUTE = '@app.route("/f")\ndef f(name):\n'
+
+def test_path_traversal_route_parameter():
+    assert types(ROUTE + '    return send_file(os.path.join(DIR, name))') == ["Path Traversal"]
+
+def test_path_traversal_two_steps_reports_the_open_line():
+    code = 'n = request.args.get("n")\np = os.path.join(DIR, n)\nopen(p)'
+    assert [(f["type"], f["line"]) for f in detect(code)] == [("Path Traversal", 3)]
+
+def test_path_traversal_saved_upload():
+    code = 'f = request.files["f"]\nf.save(os.path.join(DIR, f.filename))'
+    assert types(code) == ["Path Traversal"]
+
+def test_path_with_cleaned_name_is_safe():
+    assert types(ROUTE + '    open(os.path.join(DIR, secure_filename(name)))') == []
+    assert types(ROUTE + '    name = os.path.basename(name)\n    open(DIR + name)') == []
+
+def test_path_validated_is_safe():
+    assert types(ROUTE + '    if name not in ALLOWED:\n        abort(404)\n    open(DIR + name)') == []
+
+def test_dot_dot_check_alone_is_not_enough():
+    assert types(ROUTE + '    if ".." in name:\n        abort(400)\n    open(DIR + name)') == ["Path Traversal"]
+
+def test_fixed_path_and_plain_parameter_are_safe():
+    assert types('open("config.txt")') == []
+    assert types('def checksum(path):\n    open(path, "rb")') == []
+
 def test_output_has_all_fields_for_analysis():
     f = detect('API_KEY = "abc123"')[0]
     assert set(f) == {"id", "type", "cwe", "language", "line", "severity", "code_snippet"}
