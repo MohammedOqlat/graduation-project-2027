@@ -4,7 +4,7 @@ A security gateway for AI-generated Python code: detect, explain, fix, re-scan a
 
 Yarmouk University - Graduation Project CSE 499, Fall 2026-2027
 
-Detected types: SQL Injection, XSS, Command Injection, Hardcoded Secrets.
+Detected types: SQL Injection, XSS, Command Injection, Hardcoded Secrets, Weak Cryptography, Path Traversal.
 
 ## Services
 
