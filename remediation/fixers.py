@@ -99,12 +99,26 @@ def find_scope(tree, line):
     return scope
 
 
-def find_assignment(tree, name, line):
+def printed_reads(scope):
+    """Return the variable reads that only print a value: print(query) or print(f"..{query}")."""
+    reads = set()
+    for call in ast.walk(scope):
+        if isinstance(call, ast.Call) and get_name(call.func) == "print":
+            for argument in call.args:
+                parts = [argument]
+                if isinstance(argument, ast.JoinedStr):
+                    parts = [p.value for p in argument.values if isinstance(p, ast.FormattedValue)]
+                reads.update(part for part in parts if isinstance(part, ast.Name))
+    return reads
+
+
+def find_assignment(tree, name, line, allow_print=False):
     """Find the line  name = ...  that built the variable used on `line` (the 2-step case):
             query = f"SELECT ... {x}"
             cursor.execute(query)
     The variable must be used only ONCE, otherwise changing it could break other code."""
     scope = find_scope(tree, line)                  # look only inside the same function
+    ignored = printed_reads(scope) if allow_print else set()
     found = None
     uses = 0                                        # how many times the variable is read
     for node in ast.walk(scope):
@@ -113,7 +127,7 @@ def find_assignment(tree, name, line):
             if isinstance(target, ast.Name) and target.id == name:
                 if found is None or node.lineno > found.lineno:   # keep the nearest earlier one
                     found = node
-        if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load):
+        if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load) and node not in ignored:
             uses = uses + 1                         # a "Load" means the variable is read here
     if found is None:
         raise CannotFix("Could not find where the variable '" + name + "' is built")
@@ -122,12 +136,12 @@ def find_assignment(tree, name, line):
     return found
 
 
-def locate_built_string(tree, expression, line):
+def locate_built_string(tree, expression, line, allow_print=False):
     """Return (the built text expression, the assignment statement or None).
     - direct case:   execute("..." + x)   -> the expression itself, no assignment
     - 2-step case:   execute(query)       -> what was assigned to `query` earlier"""
     if isinstance(expression, ast.Name):
-        assignment = find_assignment(tree, expression.id, line)
+        assignment = find_assignment(tree, expression.id, line, allow_print)
         return assignment.value, assignment
     return expression, None
 
@@ -310,7 +324,7 @@ def fix_sql_injection(tree, lines, finding):
     if len(call.args) != 1 or call.keywords:                    # it already has parameters
         raise CannotFix("The call already has more arguments")
 
-    expression, assignment = locate_built_string(tree, call.args[0], line)
+    expression, assignment = locate_built_string(tree, call.args[0], line, allow_print=True)
     pieces = require_built(flatten(expression))
     query, params = build_query(pieces)
 
