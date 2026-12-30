@@ -2,11 +2,16 @@
 # Sends every vulnerable file to POST /remediate and prints TWO tables:
 #   1) the dataset (every vulnerable.py file inside the evaluation folder)
 #   2) samples_vulnerable.py
+# With a folder:  python evaluation/run_remediation.py evaluation/ai_generated
+#   it tests every .py file inside that folder instead.
+# It also prints the time of each file.
 
 import glob                                           # to find files by their name pattern
 import os                                             # to build file paths
 import py_compile                                     # to check that the fixed code compiles
+import sys                                            # to read the folder argument
 import tempfile                                       # to make a temporary folder for that check
+import time                                           # to measure the time of each file
 
 import httpx                                          # to send the HTTP request
 
@@ -52,14 +57,17 @@ def test_file(path):
     """Send one file to /remediate and return what we need from the answer."""
     with open(path, encoding="utf-8") as file:                    # open the file as text
         code = file.read()                                        # read all the code
+    start = time.perf_counter()                                   # start the clock
     response = httpx.post(                                        # send the code to the service
         REMEDIATION_URL,
         json={"code": code, "language": "python"},                # the body that the service expects
         timeout=30,                                               # wait up to 30 seconds
     )
+    seconds = time.perf_counter() - start                         # time of detect, fix and re-scan
     response.raise_for_status()                                   # raise an error for 4xx / 5xx answers
     answer = response.json()                                      # the answer as a dictionary
     return {
+        "seconds": seconds,
         "results": answer["results"],                             # one result per vulnerability
         "verified": answer["summary"]["verified"],                # True if the re-scan is completely clean
         "compiles": compiles(answer["fixed_code"]),               # True if the fixed code compiles
@@ -76,6 +84,7 @@ def run_group(files):
         except httpx.HTTPError as error:                          # service down, or the code is invalid
             print("Skipped", name, "-", error)                    # tell the user and go on
             continue                                              # go to the next file
+        print(f"  {os.path.relpath(path, ROOT):<55}{1000 * answer['seconds']:>8.1f} ms")
         if not answer["results"]:                                 # Detection found nothing in this file
             stats["empty"] += 1                                   # count it apart, it has nothing to fix
             continue                                              # go to the next file
@@ -115,7 +124,7 @@ def print_table(title, stats):
     grand_total = all_fixed + all_still + all_manual              # every finding in the group
     print("-" * len(header))                                      # a line above the last row
     if grand_total == 0:                                          # nothing was tested
-        print("No findings were tested. Are both services running?")
+        print("No findings to fix. Files without findings:", stats["empty"])
         return                                                    # stop here
     print(f"{'ALL':<20}{all_fixed:>8}{all_still:>13}{all_manual:>9}{grand_total:>8}"
           f"{100 * all_fixed / grand_total:>9.1f}%")              # the overall row
@@ -131,6 +140,12 @@ def print_table(title, stats):
 
 def main():
     print("Looking in:", HERE)                                    # the folder we search, to check the path
+    if len(sys.argv) == 2:                                        # a folder was given
+        pattern = os.path.join(sys.argv[1], "**", "*.py")
+        files = sorted(glob.glob(pattern, recursive=True))
+        print("Files found:", len(files))
+        print_table(sys.argv[1], run_group(files))
+        return
     dataset_files = get_dataset_files()                           # the dataset files
     print("Dataset files found:", len(dataset_files))             # so we can check the number
     print_table("Dataset only", run_group(dataset_files))         # table 1
