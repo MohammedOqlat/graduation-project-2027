@@ -28,7 +28,6 @@
 # ------------------------------------------------------------
 
 import html                                   # html.escape() makes text safe to show in a web page
-import json                                   # reads the JSON text inside a Detection error
 import os                                     # to read the Gateway address from an environment variable
 import sqlite3                                # we catch its error when a finding id does not exist
 from typing import List, Optional             # type names for the lists and the optional fields
@@ -368,12 +367,8 @@ def build_home_page(message="", kind="error", code="", filename=""):
 def gateway_error(response):
     """Take the error answer of the Gateway and return a message a person can read."""
     try:
-        detail = response.json()["detail"]                    # FastAPI puts the message in "detail"
-        if detail.startswith("Detection error: "):            # the rest is Detection's own JSON answer
-            inner = json.loads(detail[len("Detection error: "):])
-            detail = "Detection error: " + str(inner["detail"])
-        return str(detail)
-    except (ValueError, KeyError, TypeError, AttributeError):  # the answer was not in the shape we expect
+        return str(response.json()["detail"])                 # FastAPI puts the message in "detail"
+    except (ValueError, KeyError, TypeError):                  # the answer was not in the shape we expect
         return f"The Gateway returned an error (status {response.status_code})."
 
 
