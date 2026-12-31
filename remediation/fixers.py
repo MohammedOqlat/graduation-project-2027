@@ -486,10 +486,38 @@ def fix_command_injection(tree, lines, finding):
     return {"edits": edits, "imports": imports, "note": ""}
 
 
+# The weak hash functions and the name we show in the note.
+WEAK_HASHES = {"hashlib.md5": "MD5", "hashlib.sha1": "SHA-1"}
+
+
+def fix_weak_crypto(tree, lines, finding):
+    """hashlib.md5(data)   becomes   hashlib.sha256(data)"""
+    statement = find_statement(tree, finding["line"])           # the line Detection reported
+    found_names = []                                            # the weak hashes we replace
+    for node in ast.walk(statement):                            # visit every node of the statement
+        if isinstance(node, ast.Call):                          # we only care about function calls
+            name = get_name(node.func)                          # for example "hashlib.md5"
+            if name in WEAK_HASHES:                             # it is a weak hash
+                node.func = ast.parse("hashlib.sha256", mode="eval").body   # use sha256 instead
+                found_names.append(WEAK_HASHES[name])           # remember the old name for the note
+    if not found_names:                                         # nothing weak on this line
+        raise CannotFix("No hashlib.md5 or hashlib.sha1 call found on this line")
+
+    note = ("Replaced " + " and ".join(found_names) + " with SHA-256. "
+            "SHA-256 is good for checksums and signatures, but NOT for passwords: "
+            "passwords need a slow hash such as bcrypt or argon2. "
+            "Old stored hashes will not match the new ones.")
+    return {
+        "edits": [make_edit(statement, lines)],                 # the new text of the line
+        "imports": ["hashlib"],                                 # the new code needs hashlib
+        "note": note,
+    }
+
 # The remediator uses this dictionary to choose the right fix for each finding type.
 FIXERS = {
     "Hardcoded Secrets": fix_hardcoded_secret,
     "SQL Injection": fix_sql_injection,
     "XSS": fix_xss,
     "Command Injection": fix_command_injection,
+    "Weak Cryptography": fix_weak_crypto,
 }
