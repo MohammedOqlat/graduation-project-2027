@@ -209,3 +209,43 @@ def test_statement_sharing_its_line_is_not_changed():
 def test_wrong_line_number_needs_manual_review():
     with pytest.raises(CannotFix):
         run_fix('x = 1', "SQL Injection", 50)
+
+
+# ---------- Weak Cryptography ----------
+
+def test_weak_md5_becomes_sha256():
+    fix = run_fix('digest = hashlib.md5(data).hexdigest()', "Weak Cryptography", 1)
+    assert new_texts(fix) == ["digest = hashlib.sha256(data).hexdigest()"]
+    assert fix["imports"] == ["hashlib"]                          # the new code needs "import hashlib"
+
+
+def test_weak_sha1_becomes_sha256():
+    fix = run_fix('h = hashlib.sha1(b"abc")', "Weak Cryptography", 1)
+    assert new_texts(fix) == ["h = hashlib.sha256(b'abc')"]
+
+
+def test_weak_two_hashes_on_one_line():
+    code = 'x = hashlib.md5(a).hexdigest() + hashlib.sha1(b).hexdigest()'
+    fix = run_fix(code, "Weak Cryptography", 1)
+    assert new_texts(fix) == ["x = hashlib.sha256(a).hexdigest() + hashlib.sha256(b).hexdigest()"]
+
+
+def test_weak_keeps_indentation_and_comment():
+    code = 'def f():\n    h = hashlib.md5(data)  # old'
+    fix = run_fix(code, "Weak Cryptography", 2)
+    assert new_texts(fix) == ["    h = hashlib.sha256(data)  # old"]
+
+
+def test_weak_note_warns_about_passwords():
+    fix = run_fix('h = hashlib.md5(data)', "Weak Cryptography", 1)
+    assert "bcrypt" in fix["note"] and "argon2" in fix["note"]    # the developer is told what to use for passwords
+
+
+def test_weak_nothing_to_fix_needs_manual_review():
+    with pytest.raises(CannotFix):
+        run_fix('h = hashlib.sha256(data)', "Weak Cryptography", 1)   # already strong
+
+
+def test_weak_imported_by_name_needs_manual_review():
+    with pytest.raises(CannotFix):
+        run_fix('h = md5(data)', "Weak Cryptography", 1)          # not written as hashlib.md5
