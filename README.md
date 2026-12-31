@@ -84,3 +84,11 @@ From the repo root:
 python evaluation/run_detection.py      # no services needed
 python evaluation/run_remediation.py    # needs Detection and Remediation running
 ```
+## Known limitations
+- *Quotes:* the fixed statement is written with ast.unparse, which always uses single quotes,
+  so "text" becomes 'text'. The code means the same; only the style changes.
+- *Formatting:* a fixed statement is rewritten on one line. A comment inside a multi-line statement
+  is lost. A comment at the end of the last line is kept.
+- *Manual review:* some cases are not fixed on purpose, for example LIKE '%...%' patterns,
+  executemany, os.popen, and commands that use shell features.
+  

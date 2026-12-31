@@ -312,3 +312,99 @@ def test_path_traversal_fixed_code_compiles():
     fix = run_fix('open(BASE + name)', "Path Traversal", 1)  # Run the fixer.
     code = "import os\n" + new_texts(fix)[0]  # Build the fixed code with its import.
     compile(code, "<test>", "exec")  # Check that the fixed code compiles.
+
+
+# ---------- Robustness: tricky code shapes ----------
+
+def apply_fix(code, fix):
+    """Apply the edits of a fix to the code and return the new code (like the remediator does)."""
+    lines = code.splitlines()                                     # the code as a list of lines
+    for edit in sorted(fix["edits"], key=lambda e: e["start"], reverse=True):   # last edit first, so line numbers stay correct
+        lines[edit["start"] - 1:edit["end"]] = [edit["text"]]     # replace the old lines by the new text
+    return "\n".join(lines)                                       # join the lines back into one text
+
+
+TRICKY_CASES = [
+    pytest.param(                                                 # a call written on 3 lines
+        'def f():\n    cur.execute(\n        "SELECT * FROM users WHERE name = \'" + user + "\'"\n    )',
+        "SQL Injection", 2,
+        "    cur.execute('SELECT * FROM users WHERE name = ?', (user,))",
+        id="ROB-01-multiline-sql"),
+    pytest.param(                                                 # os.system written on 3 lines
+        'def f():\n    os.system(\n        "ping -c 1 " + host\n    )',
+        "Command Injection", 2,
+        "    subprocess.run(['ping', '-c', '1', '--', host])",
+        id="ROB-02-multiline-command"),
+    pytest.param(                                                 # a return with brackets on 3 lines
+        'def f():\n    return (\n        f"<h1>{name}</h1>"\n    )',
+        "XSS", 2,
+        "    return f'<h1>{html.escape(str(name))}</h1>'",
+        id="ROB-03-multiline-xss"),
+    pytest.param(                                                 # a method inside a class
+        'class Repo:\n    def find(self, name):\n        cur.execute("SELECT * FROM t WHERE n = \'" + name + "\'")',
+        "SQL Injection", 3,
+        "        cur.execute('SELECT * FROM t WHERE n = ?', (name,))",
+        id="ROB-04-method-in-class-sql"),
+    pytest.param(                                                 # a command inside a method
+        'class Tool:\n    def run(self, host):\n        os.system("ping " + host)',
+        "Command Injection", 3,
+        "        subprocess.run(['ping', '--', host])",
+        id="ROB-05-method-in-class-command"),
+    pytest.param(                                                 # async def
+        'async def find(name):\n    cur.execute(f"SELECT * FROM t WHERE n = \'{name}\'")',
+        "SQL Injection", 2,
+        "    cur.execute('SELECT * FROM t WHERE n = ?', (name,))",
+        id="ROB-06-async-def-sql"),
+    pytest.param(                                                 # async def with await
+        'async def find(name):\n    await cur.execute(f"SELECT * FROM t WHERE n = \'{name}\'")',
+        "SQL Injection", 2,
+        "    await cur.execute('SELECT * FROM t WHERE n = ?', (name,))",
+        id="ROB-07-async-await-sql"),
+    pytest.param(                                                 # a decorated function
+        '@app.route("/hello")\ndef hello():\n    return f"<h1>{name}</h1>"',
+        "XSS", 3,
+        "    return f'<h1>{html.escape(str(name))}</h1>'",
+        id="ROB-08-decorator-xss"),
+    pytest.param(                                                 # two decorators and the 2-step case
+        '@app.route("/s")\n@login_required\ndef s():\n    q = f"SELECT * FROM t WHERE id = {i}"\n    cur.execute(q)',
+        "SQL Injection", 5,
+        "    cur.execute(q, (i,))",
+        id="ROB-09-two-decorators-two-step-sql"),
+    pytest.param(                                                 # a function inside a method inside a class
+        'class A:\n    def m(self):\n        def inner(x):\n            os.system("ls " + x)\n        return inner',
+        "Command Injection", 4,
+        "            subprocess.run(['ls', '--', x])",
+        id="ROB-10-nested-function-command"),
+]
+
+
+@pytest.mark.parametrize("code, vuln_type, line, expected", TRICKY_CASES)
+def test_tricky_code_is_fixed_and_stays_valid_python(code, vuln_type, line, expected):
+    fix = run_fix(code, vuln_type, line)                          # run the fixer on the tricky code
+    assert new_texts(fix)[0] == expected                          # the fixed line is exactly what we expect
+    ast.parse(apply_fix(code, fix))                               # the whole fixed code is still valid Python
+
+
+def test_decorator_lines_are_not_touched():
+    code = '@app.route("/hello")\ndef hello():\n    return f"<h1>{name}</h1>"'
+    fix = run_fix(code, "XSS", 3)
+    assert fix["edits"][0]["start"] == 3                          # only line 3 is replaced, not the decorator
+
+
+def test_multiline_call_is_replaced_as_a_whole():
+    code = 'def f():\n    cur.execute(\n        "SELECT * FROM t WHERE id = " + uid\n    )'
+    fix = run_fix(code, "SQL Injection", 2)
+    assert (fix["edits"][0]["start"], fix["edits"][0]["end"]) == (2, 4)   # all 3 lines become one line
+
+
+# ---------- Known limitations (the tests describe what really happens) ----------
+
+def test_known_limit_double_quotes_become_single_quotes():
+    fix = run_fix('def f():\n    return f"<b>{name}</b>"', "XSS", 2)
+    assert '"' not in new_texts(fix)[0]                           # ast.unparse always writes '...' (same meaning, new style)
+
+
+def test_known_limit_comment_inside_a_multiline_statement_is_lost():
+    code = 'cur.execute(\n    # explain\n    "SELECT * FROM t WHERE id = " + uid\n)'
+    fix = run_fix(code, "SQL Injection", 1)
+    assert "explain" not in new_texts(fix)[0]                     # only a comment at the END of the last line is kept

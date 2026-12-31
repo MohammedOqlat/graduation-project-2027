@@ -55,3 +55,19 @@ def test_detection_service_down_returns_502(monkeypatch):
     response = client.post("/remediate", json={"code": "x = 1"})     # no findings: Detection is needed
     assert response.status_code == 502
     assert "Detection" in response.json()["detail"]
+
+
+def test_detection_stopped_gives_502(monkeypatch):
+    import httpx                                                  # to build the same error as a stopped service
+    import main                                                   # our FastAPI app
+    import remediator                                             # the module that talks to Detection
+    from fastapi.testclient import TestClient                     # a fake browser
+
+    def detection_is_stopped(code):                               # replaces rescan() for this test only
+        raise httpx.ConnectError("Detection is stopped")          # the error we get when nobody listens on port 8001
+
+    monkeypatch.setattr(remediator, "rescan", detection_is_stopped)   # use the broken function
+    client = TestClient(main.app)                                 # the fake browser
+    response = client.post("/remediate", json={"code": "x = 1", "language": "python"})   # no "findings": the service asks Detection
+    assert response.status_code == 502                            # a clear "bad gateway" error
+    assert "detail" in response.json()                            # with a message for the user
