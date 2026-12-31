@@ -4,7 +4,7 @@
 #
 # What this file does:
 #   - Starts a FastAPI web server on port 8002.
-#   - Page "/"            the MAIN SCREEN: paste code or upload a .py file and scan it.
+#   - Page "/scan"        the MAIN SCREEN: paste code or upload a .py file and scan it ("/" jumps here).
 #   - POST "/scan"        sends the form to the Gateway (port 8004), then opens the result.
 #   - Page "/latest"      shows the LATEST scan from the database.
 #   - Page "/scans/<id>"  shows one specific scan.
@@ -85,14 +85,28 @@ a { color: #2563eb; }
 .code-box h3 { margin-top: 0; }
 .code-box pre { background: #f3f4f6; padding: 12px; border-radius: 8px; overflow: auto; max-height: 480px; }
 button { background: #2563eb; color: white; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; }
-.scan-form { background: white; border-radius: 12px; padding: 20px; max-width: 900px;
-             box-shadow: 0 1px 4px rgba(0,0,0,.15); }
-.scan-form label { display: block; font-weight: bold; margin: 14px 0 6px; }
-.scan-form label:first-child { margin-top: 0; }
-.scan-form textarea { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 14px; padding: 10px; }
-.scan-form input[type=text] { width: 100%; max-width: 320px; box-sizing: border-box; padding: 8px; }
-.scan-form button { display: block; margin-top: 18px; font-size: 16px; }
-.message { max-width: 900px; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+/* main screen: code editor on the left, options and the Scan button on the right */
+.scan-form { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; max-width: 1200px;
+             background: white; border-radius: 12px; padding: 20px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.scan-form label { display: block; font-weight: bold; margin-bottom: 8px; }
+.scan-editor, .scan-side { display: flex; flex-direction: column; min-width: 0; }
+.scan-form textarea { flex: 1; width: 100%; box-sizing: border-box; min-height: max(320px, calc(100vh - 290px));
+                      resize: vertical; padding: 14px; border: 0; border-radius: 8px; background: #1f2937;
+                      color: #f9fafb; font: 14px/1.6 Consolas, Menlo, monospace; tab-size: 4; }
+.scan-form input { width: 100%; box-sizing: border-box; margin-bottom: 20px; border-radius: 8px; font: inherit; }
+.scan-form input[type=file] { padding: 18px 12px; border: 2px dashed #9ca3af; background: #f9fafb;
+                              font-size: 13px; cursor: pointer; }
+.scan-form input[type=file]::file-selector-button { display: block; margin-bottom: 8px; padding: 8px 14px;
+    border: 1px solid #d1d5db; border-radius: 6px; background: white; cursor: pointer; }
+.scan-form input[type=text] { padding: 10px; border: 1px solid #d1d5db; }
+.scan-form button { font-size: 17px; font-weight: bold; padding: 14px; }
+.scan-form button:hover { background: #1d4ed8; }
+.scan-form :focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+@media (max-width: 760px) {
+    .scan-form { grid-template-columns: minmax(0, 1fr); }
+    .scan-form textarea { min-height: 300px; }
+}
+.message { max-width: 1208px; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
 .message.error { background: #fee2e2; color: #991b1b; }
 .message.good { background: #dcfce7; color: #166534; }
 .menu { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
@@ -350,14 +364,18 @@ def build_home_page(message="", kind="error", code="", filename=""):
         f"{message_html}"
         # enctype="multipart/form-data" is needed, or the browser does not send the file
         '<form class="scan-form" method="post" action="/scan" enctype="multipart/form-data">'
+        '<div class="scan-editor">'                        # left side: the code
         '<label for="code">Paste your Python code</label>'
         # The "\n" after the tag keeps an empty first line of the code; safe() blocks XSS
         f'<textarea id="code" name="code" rows="14" spellcheck="false">\n{safe(code)}</textarea>'
+        '</div>'
+        '<div class="scan-side">'                          # right side: file, name, button
         '<label for="code_file">Or upload a .py file (it is used instead of the text box)</label>'
         '<input type="file" id="code_file" name="code_file" accept=".py">'
         '<label for="filename">File name (optional)</label>'
         f'<input type="text" id="filename" name="filename" value="{safe(filename)}" placeholder="app.py">'
         '<button type="submit">Scan code</button>'
+        '</div>'
         "</form>"
         f"{latest_html}"
     )
@@ -373,7 +391,12 @@ def gateway_error(response):
 
 
 # ---------- Routes (the web addresses of our server) ----------
-@app.get("/", response_class=HTMLResponse)    # GET http://127.0.0.1:8002/
+@app.get("/")                                 # the bare address jumps to /scan
+def root():
+    return RedirectResponse("/scan")
+
+
+@app.get("/scan", response_class=HTMLResponse)   # GET http://scanix.localhost/scan
 def home():
     """The main screen with the "Scan code" form."""
     return build_home_page()
