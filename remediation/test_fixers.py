@@ -249,3 +249,66 @@ def test_weak_nothing_to_fix_needs_manual_review():
 def test_weak_imported_by_name_needs_manual_review():
     with pytest.raises(CannotFix):
         run_fix('h = md5(data)', "Weak Cryptography", 1)          # not written as hashlib.md5
+
+
+# ---------- Path Traversal ----------
+
+def test_path_traversal_with_base_variable():
+    code = 'open(BASE + name)'  # A vulnerable path with a base variable.
+    fix = run_fix(code, "Path Traversal", 1)  # Run the fixer.
+    assert new_texts(fix) == ["open(BASE + os.path.basename(name))"]  # Check the fixed code.
+    assert fix["imports"] == ["os"]  # The fixed code needs os.
+
+
+def test_path_traversal_with_fixed_directory():
+    code = 'open("uploads/" + name)'  # A vulnerable path with a fixed directory.
+    fix = run_fix(code, "Path Traversal", 1)  # Run the fixer.
+    assert new_texts(fix) == ["open('uploads/' + os.path.basename(name))"]  # Check the fixed path.
+
+
+def test_path_traversal_keeps_file_mode():
+    code = 'open(BASE + name, "r")'  # Open the file in read mode.
+    fix = run_fix(code, "Path Traversal", 1)  # Run the fixer.
+    assert new_texts(fix) == ["open(BASE + os.path.basename(name), 'r')"]  # Keep the read mode.
+
+
+def test_path_traversal_keeps_indentation_and_comment():
+    code = 'def f():\n    open(BASE + name)  # read file'  # Code inside a function.
+    fix = run_fix(code, "Path Traversal", 2)  # Fix the second line.
+    assert new_texts(fix) == ["    open(BASE + os.path.basename(name))  # read file"]  # Keep indentation and comment.
+
+
+def test_path_traversal_plain_variable_needs_manual_review():
+    code = 'open(name)'  # There is no clear base directory.
+    with pytest.raises(CannotFix):  # Expect manual review.
+        run_fix(code, "Path Traversal", 1)  # Try to fix the path.
+
+
+def test_path_traversal_complex_path_needs_manual_review():
+    code = 'open(BASE + folder + name)'  # A path with multiple variables.
+    with pytest.raises(CannotFix):  # Expect manual review.
+        run_fix(code, "Path Traversal", 1)  # Try to fix the complex path.
+
+
+def test_path_traversal_function_call_needs_manual_review():
+    code = 'open(BASE + get_filename())'  # The file name comes from a function.
+    with pytest.raises(CannotFix):  # Expect manual review.
+        run_fix(code, "Path Traversal", 1)  # Try to fix the path.
+
+
+def test_path_traversal_missing_separator_needs_manual_review():
+    code = 'open("uploads" + name)'  # The base has no trailing separator.
+    with pytest.raises(CannotFix):  # Expect manual review.
+        run_fix(code, "Path Traversal", 1)  # Try to fix the path.
+
+
+def test_path_traversal_note_explains_fix():
+    fix = run_fix('open(BASE + name)', "Path Traversal", 1)  # Run the fixer.
+    assert "basename" in fix["note"]  # The note explains the fix.
+    assert "symbolic links" in fix["note"]  # The note explains a limitation.
+
+
+def test_path_traversal_fixed_code_compiles():
+    fix = run_fix('open(BASE + name)', "Path Traversal", 1)  # Run the fixer.
+    code = "import os\n" + new_texts(fix)[0]  # Build the fixed code with its import.
+    compile(code, "<test>", "exec")  # Check that the fixed code compiles.
