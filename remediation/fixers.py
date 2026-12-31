@@ -24,6 +24,8 @@
 #   If a fix is not safe, the function RAISES CannotFix("reason") instead.
 #   We prefer "no fix" over a wrong fix: a human must review that finding.
 # ------------------------------------------------------------
+#       fix_weak_crypto        -> replaces weak hashes with SHA-256
+#       fix_path_traversal     -> keeps only the file name using os.path.basename()
 
 import ast      # reads Python code as a tree, and writes a tree back as code
 import re       # regular expressions: used to split texts and to clean names
@@ -513,6 +515,66 @@ def fix_weak_crypto(tree, lines, finding):
         "note": note,
     }
 
+def fix_path_traversal(tree, lines, finding):
+    """open(BASE + name) becomes open(BASE + os.path.basename(name))."""
+
+    line = finding["line"]  # Get the line reported by Detection.
+
+    statement = find_statement(tree, line)  # Find the statement on this line.
+
+    # Find all open() calls inside the statement.
+    calls = [
+        node for node in ast.walk(statement)
+        if isinstance(node, ast.Call)
+        and get_name(node.func) == "open"
+    ]
+
+    if len(calls) != 1:  # Avoid changing an unclear or ambiguous call.
+        raise CannotFix("Expected exactly one open() call on this line")
+
+    call = calls[0]  # Get the open() call.
+
+    if not call.args:  # The file path must be a positional argument.
+        raise CannotFix("No positional file path found in open()")
+
+    path = call.args[0]  # Get the file path argument.
+
+    # Only support simple paths built using the + operator.
+    if not isinstance(path, ast.BinOp) or not isinstance(path.op, ast.Add):
+        raise CannotFix("The file path is too complex for an automatic fix")
+
+    base = path.left  # Get the base directory.
+    name = path.right  # Get the user-controlled file name.
+
+    # Only support a simple base directory.
+    if not is_text(base) and not isinstance(base, ast.Name):
+        raise CannotFix("The base directory is too complex")
+
+    # Only support a simple variable as the file name.
+    if not isinstance(name, ast.Name):
+        raise CannotFix("The file name is too complex for an automatic fix")
+
+    # A fixed directory must end with a path separator.
+    if is_text(base) and not base.value.endswith(("/", "\\")):
+        raise CannotFix("The base directory has no trailing separator")
+
+    # Build os.path.basename as an AST node.
+    function = ast.parse("os.path.basename", mode="eval").body
+
+    # Wrap the user-controlled name with os.path.basename().
+    path.right = ast.Call(func=function, args=[name], keywords=[])
+
+    # Return the edit, required import, and developer note.
+    return {
+        "edits": [make_edit(statement, lines)],
+        "imports": ["os"],
+        "note": (
+            "Used os.path.basename() to keep only the file name. "
+            "Ensure the base directory is trusted and ends with a separator. "
+            "Validate the file name and check for symbolic links."
+        ),
+    }
+
 # The remediator uses this dictionary to choose the right fix for each finding type.
 FIXERS = {
     "Hardcoded Secrets": fix_hardcoded_secret,
@@ -520,4 +582,5 @@ FIXERS = {
     "XSS": fix_xss,
     "Command Injection": fix_command_injection,
     "Weak Cryptography": fix_weak_crypto,
+    "Path Traversal": fix_path_traversal,
 }

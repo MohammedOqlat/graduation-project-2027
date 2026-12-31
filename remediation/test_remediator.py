@@ -199,3 +199,59 @@ def test_final_new_line_is_kept_or_not_kept(real_detector):
     without_newline = remediator.remediate('API_KEY = "sk-live-123456"')["fixed_code"]
     assert with_newline.endswith("\n")
     assert not without_newline.endswith("\n")
+
+
+# ---------- Path Traversal ----------
+
+def test_path_traversal_full_cycle(real_detector):
+    code = (
+        'BASE = "uploads/"\n'  # The base directory.
+        'name = input("File name: ")\n'  # User-controlled file name.
+        'open(BASE + name)\n'  # Vulnerable file path.
+    )
+
+    findings = real_detector.detect(code)  # Detect the original vulnerability.
+
+    assert any(item["type"] == "Path Traversal" for item in findings)  # Make sure Detection finds it.
+
+    result = remediator.remediate(code)  # Run the full remediation cycle.
+
+    assert "os.path.basename(name)" in result["fixed_code"]  # Check the fix.
+    assert "import os" in result["fixed_code"]  # Check the required import.
+    assert result["summary"]["verified"] is True  # The re-scan must be clean.
+    assert real_detector.detect(result["fixed_code"]) == []  # Confirm with Detection.
+    compile(result["fixed_code"], "<test>", "exec")  # Check that the fixed code compiles.
+
+
+def test_path_traversal_existing_import_is_not_duplicated(real_detector):
+    code = (
+        'import os\n'  # The required module is already imported.
+        'BASE = "uploads/"\n'  # The base directory.
+        'name = input("File name: ")\n'  # User-controlled file name.
+        'open(BASE + name)\n'  # Vulnerable file path.
+    )
+
+    result = remediator.remediate(code)  # Run remediation.
+
+    assert "os.path.basename(name)" in result["fixed_code"]  # Check the fix.
+    assert result["fixed_code"].count("import os") == 1  # Do not duplicate the import.
+
+
+def test_path_traversal_complex_case_needs_manual_review(real_detector):
+    code = 'open(BASE + folder + name)\n'  # A complex file path.
+
+    findings = [
+        {
+            "id": "PT001",  # The test finding ID.
+            "type": "Path Traversal",  # The vulnerability type.
+            "line": 1,  # The vulnerable line.
+            "severity": "High",  # The test severity.
+        }
+    ]
+
+    result = remediator.remediate(code, findings)  # Try to fix the complex path.
+
+    assert result["fixed_code"] == code  # Keep the original code.
+    assert result["results"][0]["status"] == "Still Vulnerable"  # Do not mark it as fixed.
+    assert "Manual review needed" in result["results"][0]["note"]  # Explain the result.
+    assert result["summary"]["verified"] is False  # The problem is still there.
